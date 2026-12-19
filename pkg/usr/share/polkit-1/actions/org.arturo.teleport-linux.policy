@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ARTURO Project</vendor>
+  <action id="org.arturo.teleport-linux.firewall">
+    <description>Open or close the firewall for Teleport</description>
+    <message>Teleport needs to open the firewall to the local network for the transfer, or close it again at the end</message>
+    <message xml:lang="it">Teleport deve aprire il firewall verso la rete di casa per il trasferimento, o richiuderlo alla fine</message>
+    <message xml:lang="fr">Teleport doit ouvrir le pare-feu vers le réseau local pour le transfert, ou le refermer à la fin</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/porta-firewall</annotate>
+  </action>
+  <action id="org.arturo.teleport-linux.installa">
+    <description>Install the apps of the old PC</description>
+    <message>Teleport needs your password to install the apps of your old PC</message>
+    <message xml:lang="it">Teleport chiede la password per installare le app del vecchio PC</message>
+    <message xml:lang="fr">Teleport demande le mot de passe pour installer les applis de l'ancien PC</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/installa-pacchetti</annotate>
+  </action>
+  <action id="org.arturo.teleport-linux.leggi-vm">
+    <description>Read the virtual machines of this PC for Teleport</description>
+    <message>Teleport needs your password to read the virtual machines of this PC (read only)</message>
+    <message xml:lang="it">Teleport chiede la password per leggere le macchine virtuali di questo PC (solo lettura)</message>
+    <message xml:lang="fr">Teleport demande le mot de passe pour lire les machines virtuelles de ce PC (lecture seule)</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/vm-sistema</annotate>
+  </action>
+  <action id="org.arturo.teleport-linux.installa-vm">
+    <description>Install a virtual machine disk for Teleport</description>
+    <message>Teleport needs your password to add the virtual machine</message>
+    <message xml:lang="it">Teleport chiede la password per aggiungere la macchina virtuale</message>
+    <message xml:lang="fr">Teleport demande le mot de passe pour ajouter la machine virtuelle</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/installa-disco-vm</annotate>
+  </action>
+  <action id="org.arturo.teleport-linux.wifi-sveglio">
+    <description>Keep Wi-Fi awake during Teleport</description>
+    <message>Teleport turns off Wi-Fi power saving during the transfer and turns it back on at the end</message>
+    <message xml:lang="it">Teleport spegne il risparmio energetico del Wi-Fi durante il trasferimento e lo riaccende alla fine</message>
+    <message xml:lang="fr">Teleport désactive l'économie d'énergie du Wi-Fi pendant le transfert et la réactive à la fin</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/wifi-sveglio</annotate>
+  </action>
+</policyconfig>

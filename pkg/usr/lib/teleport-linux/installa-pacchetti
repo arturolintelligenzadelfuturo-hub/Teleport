@@ -1,0 +1,20 @@
+#!/bin/sh
+# Teleport: installa da apt le app del vecchio PC (solo dai repository gia' configurati).
+# Uso (via pkexec): installa-pacchetti PACCHETTO...
+set -eu
+[ "$#" -gt 0 ] || exit 0
+[ "$#" -le 2000 ] || { echo "troppi pacchetti" >&2; exit 2; }
+for p in "$@"; do
+  case "$p" in
+    -*|*[!a-z0-9.+-]*|'') echo "nome pacchetto non valido: $p" >&2; exit 2;;
+  esac
+done
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q || true
+# tutti insieme; se qualcuno non va, uno alla volta cosi' gli altri si installano
+apt-get install -y -q --no-remove -- "$@" && exit 0
+errori=0
+for p in "$@"; do
+  apt-get install -y -q --no-remove -- "$p" || errori=$((errori+1))
+done
+[ "$errori" -eq 0 ]

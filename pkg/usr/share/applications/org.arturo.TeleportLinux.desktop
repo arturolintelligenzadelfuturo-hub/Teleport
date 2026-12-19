@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Teleport Linux
+Comment=Move files, apps and settings from your old PC, wirelessly
+Comment[it]=Porta file, app e impostazioni dal vecchio PC, senza fili
+Comment[fr]=Transférez fichiers, applis et réglages depuis l'ancien PC, sans fil
+Keywords=migration;transfer;teleport;trasloco;migrazione;transfert;
+Exec=teleport-linux
+Icon=teleport-linux
+Terminal=false
+Categories=GTK;System;Utility;
+StartupNotify=true
+StartupWMClass=org.arturo.TeleportLinux

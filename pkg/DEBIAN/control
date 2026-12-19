@@ -1,0 +1,14 @@
+Package: teleport-linux
+Version: 1.1.0
+Architecture: all
+Maintainer: Arturo Project Studio <noreply@arturo.invalid>
+Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, openssl, avahi-utils, avahi-daemon, xdg-user-dirs, pkexec | policykit-1
+Recommends: network-manager, iw, dconf-cli, libvirt-clients, qemu-utils
+Section: utils
+Priority: optional
+Homepage: https://github.com/arturolintelligenzadelfuturo-hub/teleport-linux
+Description: Teleport Linux - move everything from your old PC to the new one
+ Moves files, GNOME settings, browser profiles, Wi-Fi networks, keys, virtual
+ machines and the list of installed apps from an old Linux PC to a new one over
+ the local network. 6-digit code with SPAKE2, TLS 1.3, resume after a drop,
+ no sleep during the copy.

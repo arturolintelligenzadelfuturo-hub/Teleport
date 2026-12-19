@@ -1,0 +1,388 @@
+#!/usr/bin/python3 -I
+"""Teleport: macchine virtuali di libvirt (descrizione e lettura in sola lettura).
+
+Lanciato con pkexec (una sola password) per le VM di sistema, qemu:///system:
+    vm-sistema
+Scrive su stdout una riga JSON con l'elenco delle VM, poi legge da stdin righe
+JSON con i nomi delle VM da copiare (al massimo 50, con la stessa password: se il Wi-Fi
+cade Teleport chiede di riprendere da dove era arrivato) e le manda su stdout come
+archivio tar a pezzi (dischi, NVRAM e stato del TPM). Legge solo i file che la configurazione di libvirt
+(di root) assegna a quella VM, e solo se la VM e' spenta. Non scrive niente.
+
+Lo stesso codice viene usato, senza privilegi, da Teleport per le VM dell'utente."""
+import io
+import json
+import os
+import re
+import select
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+import xml.etree.ElementTree as ET
+
+URI_SISTEMA = "qemu:///system"
+SWTPM_SISTEMA = "/var/lib/libvirt/swtpm"
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+SPENTA = ("shut off", "spento", "éteint")
+
+
+def virsh(uri, *args):
+    try:
+        env = dict(os.environ, LC_ALL="C", LANG="C")  # "shut off" sempre in inglese
+        return subprocess.run(["virsh", "-q", "-c", uri] + list(args), capture_output=True,
+                              text=True, timeout=120, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _dimensione(p):
+    try:
+        st = os.stat(p, follow_symlinks=False)
+    except OSError:
+        return 0
+    return st.st_size if stat.S_ISREG(st.st_mode) else 0
+
+
+def _sistema_os(radice):
+    """Windows 11, Debian 13... dal campo libosinfo dell'XML (solo per mostrarlo)."""
+    for el in radice.iter():
+        if el.tag.endswith("}os") and el.get("id"):
+            parti = el.get("id").rstrip("/").split("/")
+            if len(parti) >= 2:
+                fam, ver = parti[-2], parti[-1]
+                nomi = {"win": "Windows", "debian": "Debian", "ubuntu": "Ubuntu",
+                        "fedora": "Fedora", "rhel": "RHEL", "opensuse": "openSUSE",
+                        "archlinux": "Arch Linux", "linux": "Linux"}
+                if fam in nomi:
+                    return f"{nomi[fam]} {ver}".strip()
+                return ver
+    return ""
+
+
+def descrivi(uri, nome, cartella_swtpm):
+    """Dischi, NVRAM e TPM di una VM. Restituisce None se la VM non si legge."""
+    x = virsh(uri, "dumpxml", "--inactive", "--", nome)
+    if not x or x.returncode != 0:
+        return None
+    try:
+        radice = ET.fromstring(x.stdout)
+    except ET.ParseError:
+        return None
+    dischi, saltati = [], []
+    cambiato = False
+    devices = radice.find("./devices")
+    for d in list(radice.findall("./devices/disk")):
+        if d.get("device", "disk") != "disk":
+            continue
+        s = d.find("source")
+        tipo = d.get("type", "file")
+        if s is None:
+            continue
+        if tipo == "file" and s.get("file"):
+            if os.path.isfile(s.get("file")) and os.access(s.get("file"), os.R_OK):
+                dischi.append(s.get("file"))
+            else:
+                saltati.append(s.get("file"))  # disco mancante o non leggibile: niente errori a meta
+        elif tipo == "volume" and s.get("pool") and s.get("volume"):
+            v = virsh(uri, "vol-path", "--pool", s.get("pool"), "--", s.get("volume"))
+            p = v.stdout.strip() if v and v.returncode == 0 else ""
+            if p.startswith("/"):
+                dischi.append(p)
+                # sul PC nuovo il pool non esiste: lo descriviamo come un normale file
+                d.set("type", "file")
+                for k in list(s.attrib):
+                    del s.attrib[k]
+                s.set("file", p)
+                cambiato = True
+            else:
+                saltati.append(s.get("volume"))
+                devices.remove(d)
+                cambiato = True
+        else:
+            saltati.append(s.get("dev") or s.get("name") or tipo)
+            devices.remove(d)  # disco fisico o di rete: resta sul PC vecchio
+            cambiato = True
+    nvram = ""
+    n = radice.find("./os/nvram")
+    if n is not None and (n.text or "").strip().startswith("/"):
+        nvram = n.text.strip()
+    uuid = (radice.findtext("./uuid") or "").strip()
+    tpm = ""
+    if radice.find("./devices/tpm/backend[@type='emulator']") is not None and UUID_RE.match(uuid):
+        p = os.path.join(cartella_swtpm, uuid.lower())
+        if os.path.isdir(p) and not os.path.islink(p):
+            tpm = p
+    st = virsh(uri, "domstate", "--", nome)
+    acceso = not (st and st.returncode == 0 and st.stdout.strip() in SPENTA)
+    byte = sum(_dimensione(p) for p in dischi) + (_dimensione(nvram) if nvram else 0)
+    testo = ET.tostring(radice, encoding="unicode") if cambiato else x.stdout
+    return {"nome": nome, "uuid": uuid, "dischi": dischi, "saltati": saltati, "nvram": nvram,
+            "tpm": tpm, "acceso": acceso, "byte": byte, "xml": testo,
+            "os": _sistema_os(radice)}
+
+
+def elenco(uri, cartella_swtpm):
+    r = virsh(uri, "list", "--all", "--name")
+    if not r or r.returncode != 0:
+        return None
+    out = []
+    for nome in r.stdout.split("\n"):
+        nome = nome.strip()
+        if nome:
+            d = descrivi(uri, nome, cartella_swtpm)
+            if d:
+                out.append(d)
+    return out
+
+
+def _apri(p):
+    """Apre un file normale senza seguire il link finale."""
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise OSError("non e' un file")
+    return fd, st
+
+
+def tar_tpm(cartella):
+    """Lo stato del TPM (pochi KB) come archivio tar in memoria: solo file normali."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
+        for radice, dirs, files in os.walk(cartella, followlinks=False):
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(radice, d))]
+            for f in files:
+                p = os.path.join(radice, f)
+                rel = os.path.relpath(p, cartella)
+                if rel.count("/") > 3 or f.endswith(".lock"):
+                    continue
+                try:
+                    fd, st = _apri(p)
+                except OSError:
+                    continue
+                if st.st_size > 4 * 1024 * 1024:
+                    os.close(fd)
+                    continue
+                with os.fdopen(fd, "rb") as fh:
+                    ti = tarfile.TarInfo(rel)
+                    ti.size = st.st_size
+                    ti.mode = 0o600
+                    ti.mtime = int(st.st_mtime)
+                    t.addfile(ti, fh)
+    return buf.getvalue()
+
+
+class Saltata(OSError):
+    """La VM non si puo' leggere: la saltiamo prima di scrivere qualunque cosa nel tar."""
+
+
+NOME_FILE_RE = re.compile(r"^[^/\x00]{1,255}$")
+CODA = 1024 * 1024
+
+
+def coda_ok(fh, off, atteso):
+    """Gli ultimi byte gia' arrivati al PC nuovo sono uguali a questi? (sha256 dell'ultimo MB
+    prima di off). Se no, il file e' cambiato o il pezzo arrivato e' rovinato: si ricomincia."""
+    if off == 0:
+        return True
+    if not isinstance(atteso, str) or len(atteso) != 64:
+        return False
+    import hashlib
+    n = min(off, CODA)
+    try:
+        fh.seek(off - n)
+        dati = fh.read(n)
+    except OSError:
+        return False
+    return len(dati) == n and hashlib.sha256(dati).hexdigest() == atteso.lower()
+
+
+class Annullata(Exception):
+    """Teleport ha chiesto di smettere (il PC nuovo si e' scollegato a meta')."""
+
+
+class Annullabile:
+    """Legge un disco controllando ogni tanto se Teleport ha scritto «annulla» su stdin:
+    cosi' dopo un'interruzione non si legge per niente il resto di un disco enorme."""
+
+    def __init__(self, fh):
+        self.fh, self.letti = fh, 0
+
+    def read(self, k=-1):
+        self.letti += 1
+        if self.letti % 16 == 0 and select.select([sys.stdin.fileno()], [], [], 0)[0]:
+            raise Annullata()
+        return self.fh.read(k)
+
+
+def manda_vm(tar, cartella_arc, vm, filtro=lambda ti: ti, ripresa=None, avvolgi=lambda fh: fh):
+    """Aggiunge al tar i file di una VM spenta: dischi, NVRAM, TPM.
+    Apre tutto PRIMA di scrivere: se un disco non si apre, alza Saltata e il tar resta pulito.
+    ripresa: {"fatti": [nomi gia' arrivati], "da": {nome: byte gia' arrivati},
+    "coda": {nome: sha256 dell'ultimo MB arrivato}, "info": {nome: [dimensione, mtime]}}
+    dopo un'interruzione: si riprende solo se il file non e' cambiato nel frattempo."""
+    fatti = set((ripresa or {}).get("fatti", []))
+    da = (ripresa or {}).get("da", {})
+    coda = (ripresa or {}).get("coda", {})
+    info = (ripresa or {}).get("info", {})
+    aperti = []
+    try:
+        for i, p in enumerate(vm["dischi"]):
+            fd, st = _apri(p)
+            aperti.append((f"{cartella_arc}/disco{i}-{os.path.basename(p)}", fd, st))
+    except OSError as e:
+        for _, fd, _ in aperti:
+            os.close(fd)
+        raise Saltata(str(e)) from e
+    if vm["nvram"]:
+        try:
+            fd, st = _apri(vm["nvram"])
+            aperti.append((f"{cartella_arc}/nvram-{os.path.basename(vm['nvram'])}", fd, st))
+        except OSError:
+            pass
+    dati_tpm = tar_tpm(vm["tpm"]) if vm["tpm"] else None
+    try:
+        while aperti:
+            nome, fd, st = aperti.pop(0)
+            base = nome.rsplit("/", 1)[1]
+            if base in fatti:
+                os.close(fd)
+                continue  # gia' arrivato al PC nuovo
+            with os.fdopen(fd, "rb") as fh:
+                ti = tarfile.TarInfo(nome)
+                ti.size = st.st_size
+                ti.mode = 0o600
+                ti.mtime = int(st.st_mtime)
+                off = da.get(base, 0)
+                if (0 < off <= st.st_size and info.get(base) == [st.st_size, int(st.st_mtime)]
+                        and coda_ok(fh, off, coda.get(base))):
+                    # riprende da dove si era interrotto: manda solo il resto
+                    fh.seek(off)
+                    ti.size = st.st_size - off
+                    ti.pax_headers = {"BUCKY.offset": str(off), "BUCKY.totale": str(st.st_size)}
+                else:
+                    fh.seek(0)  # niente ripresa (o pezzo arrivato diverso): il file intero
+                tar.addfile(filtro(ti), avvolgi(fh))
+    finally:
+        for _, fd, _ in aperti:
+            os.close(fd)
+    if dati_tpm is not None and "tpm-stato.tar" not in fatti:
+        ti = tarfile.TarInfo(f"{cartella_arc}/tpm-stato.tar")
+        ti.size = len(dati_tpm)
+        ti.mode = 0o600
+        ti.mtime = int(time.time())
+        tar.addfile(filtro(ti), io.BytesIO(dati_tpm))
+
+
+class Pezzi:
+    """Scrive a pezzi con la lunghezza davanti (8 byte); un pezzo vuoto chiude.
+    Cosi' Teleport sa dove finisce ogni risposta e l'aiutante puo' servirne altre."""
+
+    def __init__(self, out):
+        self.out = out
+
+    def write(self, b):
+        if b:
+            self.out.write(len(b).to_bytes(8, "big"))
+            self.out.write(b)
+        return len(b)
+
+    def fine(self):
+        self.out.write((0).to_bytes(8, "big"))
+        self.out.flush()
+
+
+def _ripresa_valida(r):
+    if r is None:
+        return {}
+    if not isinstance(r, dict):
+        return None
+    fatti, da, coda, info = r.get("fatti", []), r.get("da", {}), r.get("coda", {}), r.get("info", {})
+    if not (isinstance(fatti, list) and len(fatti) <= 64
+            and all(isinstance(x, str) and NOME_FILE_RE.match(x) for x in fatti)):
+        return None
+    if not (isinstance(da, dict) and len(da) <= 64
+            and all(isinstance(k, str) and NOME_FILE_RE.match(k) and isinstance(v, int)
+                    and not isinstance(v, bool) and v >= 0 for k, v in da.items())):
+        return None
+    if not (isinstance(coda, dict) and len(coda) <= 64
+            and all(isinstance(k, str) and NOME_FILE_RE.match(k) and isinstance(v, str)
+                    and re.fullmatch(r"[0-9a-fA-F]{64}", v) for k, v in coda.items())):
+        return None
+    if not (isinstance(info, dict) and len(info) <= 64
+            and all(isinstance(k, str) and NOME_FILE_RE.match(k) and isinstance(v, list) and len(v) == 2
+                    and all(isinstance(x, int) and not isinstance(x, bool) for x in v)
+                    for k, v in info.items())):
+        return None
+    return {"fatti": fatti, "da": da, "coda": coda, "info": info}
+
+
+def principale():
+    if len(sys.argv) != 1:
+        sys.exit(2)
+    vms = elenco(URI_SISTEMA, SWTPM_SISTEMA)
+    if vms is None:
+        sys.exit(5)
+    out = sys.stdout.buffer
+    out.write((json.dumps(vms) + "\n").encode())
+    out.flush()
+    per_nome = {v["nome"]: v for v in vms}
+    # una password, piu' richieste: se il Wi-Fi cade Teleport chiede di nuovo da dove era arrivato
+    richieste_fatte = 0
+    while richieste_fatte < 50:
+        riga = sys.stdin.buffer.readline(256 * 1024)
+        if not riga:
+            sys.exit(0)
+        if riga.strip() == b"annulla":
+            continue  # arrivato quando la risposta era gia' finita: niente da fare (non conta)
+        richieste_fatte += 1
+        try:
+            chieste = json.loads(riga)
+        except ValueError:
+            sys.exit(2)
+        if not isinstance(chieste, list) or not chieste:
+            sys.exit(0)
+        richieste = []
+        for c in chieste:
+            if not (isinstance(c, list) and len(c) in (2, 3)
+                    and all(isinstance(x, str) for x in c[:2])):
+                sys.exit(2)
+            nome, cartella_arc = c[0], c[1]
+            ripresa = _ripresa_valida(c[2] if len(c) == 3 else None)
+            if (ripresa is None or not re.fullmatch(r"vm/[0-9a-f]{12}", cartella_arc)
+                    or nome not in per_nome):
+                sys.exit(2)
+            richieste.append((nome, cartella_arc, ripresa))
+        pezzi = Pezzi(out)
+        try:
+            _rispondi(pezzi, richieste)
+        except Annullata:
+            pass  # Teleport scarta il resto: chiudiamo la risposta e aspettiamo la prossima
+        pezzi.fine()
+    sys.exit(0)
+
+
+def _rispondi(pezzi, richieste):
+    with tarfile.open(fileobj=pezzi, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        for nome, cartella_arc, ripresa in richieste:
+            # stato riletto adesso: la VM deve essere ancora spenta, altrimenti la saltiamo
+            vm = descrivi(URI_SISTEMA, nome, SWTPM_SISTEMA)
+            if vm is None or vm["acceso"]:
+                continue
+            # prima la descrizione aggiornata: Teleport scrive vm.json da questa
+            dati = json.dumps(vm).encode()
+            ti = tarfile.TarInfo(f"{cartella_arc}/descr.json")
+            ti.size = len(dati)
+            ti.mode = 0o600
+            ti.mtime = int(time.time())
+            tar.addfile(ti, io.BytesIO(dati))
+            try:
+                manda_vm(tar, cartella_arc, vm, ripresa=ripresa, avvolgi=Annullabile)
+            except Saltata:
+                continue  # Teleport vede descr.json senza dischi e la segna come saltata
+
+
+if __name__ == "__main__":
+    principale()

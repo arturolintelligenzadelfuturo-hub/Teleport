@@ -1,0 +1,21 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Teleport Linux
+Source: https://github.com/arturolintelligenzadelfuturo-hub/teleport-linux
+
+Files: *
+Copyright: 2026 Arturo Project Studio
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation, either version 3 of the License, or (at your option) any later
+ version.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".
+
+Files: usr/share/icons/* usr/lib/teleport-linux/arturo-project.png
+Copyright: 2026 Arturo Project Studio
+License: proprietary-trademark
+ The Teleport Linux name and logo are trademarks of Arturo Project Studio. They are
+ NOT covered by the GPL. You may redistribute this unmodified package; forks
+ must use a different name and logo. See TRADEMARKS.md in the source.

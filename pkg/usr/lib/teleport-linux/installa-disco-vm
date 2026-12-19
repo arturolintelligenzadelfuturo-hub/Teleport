@@ -1,0 +1,152 @@
+#!/usr/bin/python3 -I
+"""Teleport (via pkexec): sposta un disco VM ricevuto in /var/lib/libvirt/images.
+Uso: installa-disco-vm SORGENTE NOME          (disco o NVRAM -> /var/lib/libvirt/images)
+     installa-disco-vm --tpm SORGENTE UUID    (stato TPM -> /var/lib/libvirt/swtpm/UUID)
+SORGENTE deve stare nella cartella di arrivo di Teleport dell'utente che chiede.
+Il percorso viene percorso cartella per cartella senza seguire link (openat + O_NOFOLLOW),
+cosi' l'utente non puo' scambiare una cartella con un link dopo il controllo."""
+import io, os, pwd, re, shutil, stat, sys, tarfile
+
+def esci(c):
+    sys.exit(c)
+
+
+def _scrivi_tpm(t, membri, dest, utente):
+    os.mkdir(os.path.join(dest, "tpm2"), 0o700)
+    for m in membri:
+        fd = os.open(os.path.join(dest, m.name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            shutil.copyfileobj(t.extractfile(m), out)
+            if utente:
+                os.fchown(out.fileno(), utente.pw_uid, utente.pw_gid)
+    if utente:
+        for d in (dest, os.path.join(dest, "tpm2")):
+            os.chown(d, utente.pw_uid, utente.pw_gid, follow_symlinks=False)
+
+TPM = len(sys.argv) == 4 and sys.argv[1] == "--tpm"
+if TPM:
+    src, uuid = sys.argv[2], sys.argv[3]
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", uuid):
+        esci(2)
+    nome = "tpm"
+elif len(sys.argv) == 3:
+    src, nome = sys.argv[1], sys.argv[2]
+else:
+    esci(2)
+uid = int(os.environ.get("PKEXEC_UID", "-1"))
+if uid < 1000:
+    esci(2)
+casa = os.path.realpath(pwd.getpwuid(uid).pw_dir)
+base = os.path.join(casa, ".local/share/teleport-linux")
+assoluto = os.path.abspath(src)
+if not assoluto.startswith(base + "/"):
+    esci(3)
+parti = os.path.relpath(assoluto, casa).split("/")
+# attese: .local/share/teleport-linux/arrivo-*/vm/<cartella>/<file>
+if (len(parti) != 7 or parti[:3] != [".local", "share", "teleport-linux"]
+        or not parti[3].startswith("arrivo-") or parti[4] != "vm"
+        or any(p in ("", ".", "..") for p in parti)):
+    esci(3)
+DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+try:
+    dfd = os.open(casa, os.O_RDONLY | os.O_DIRECTORY)
+    for p in parti[:-1]:
+        nuovo = os.open(p, DIR, dir_fd=dfd)
+        os.close(dfd)
+        dfd = nuovo
+        s = os.fstat(dfd)
+        if s.st_uid not in (uid, 0):
+            esci(3)
+    fs = os.open(parti[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+except OSError:
+    esci(3)
+st = os.fstat(fs)
+if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_nlink != 1:
+    esci(3)
+
+if TPM:
+    # stato del TPM (pochi KB): solo file normali tpm2/<nome>, in una cartella nuova
+    if st.st_size > 16 * 1024 * 1024:
+        esci(3)
+    dest = os.path.join("/var/lib/libvirt/swtpm", uuid)
+    if os.path.lexists(dest):
+        esci(4)  # c'e' gia' un TPM con quell'UUID: non lo tocchiamo
+    try:
+        utente = pwd.getpwnam("swtpm")
+    except KeyError:
+        try:
+            utente = pwd.getpwnam("tss")
+        except KeyError:
+            utente = None
+    ok = re.compile(r"^tpm2/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+    # copia in memoria: l'utente non puo' cambiare il file mentre lo leggiamo
+    with os.fdopen(fs, "rb") as f:
+        dati = f.read(16 * 1024 * 1024 + 1)
+    if len(dati) > 16 * 1024 * 1024:
+        esci(3)
+    try:
+        t = tarfile.open(fileobj=io.BytesIO(dati), mode="r:")
+        membri, visti = [], set()
+        for m in t.getmembers():
+            if (m.isfile() and ok.match(m.name) and m.size <= 4 * 1024 * 1024
+                    and m.name not in visti and len(membri) < 64):
+                visti.add(m.name)
+                membri.append(m)
+    except tarfile.TarError:
+        esci(3)
+    if not membri:
+        esci(3)
+    os.makedirs("/var/lib/libvirt/swtpm", mode=0o711, exist_ok=True)
+    os.mkdir(dest, 0o700)  # fallisce se nel frattempo e' comparsa: non tocchiamo niente
+    try:
+        _scrivi_tpm(t, membri, dest, utente)
+    except BaseException:
+        shutil.rmtree(dest, ignore_errors=True)  # niente TPM a meta' che blocca i prossimi
+        raise
+    os.close(dfd)
+    print(dest)
+    sys.exit(0)
+
+nome = "".join(c if c.isalnum() or c in "._-" else "_" for c in nome)[:80].strip("._") or "disco"
+dest_dir = "/var/lib/libvirt/images"
+os.makedirs(dest_dir, mode=0o711, exist_ok=True)
+radice, est = os.path.splitext(nome)
+dest, i = os.path.join(dest_dir, nome), 1
+while os.path.lexists(dest):
+    i += 1
+    dest = os.path.join(dest_dir, f"{radice}-teleport{i}{est}")
+
+if st.st_dev == os.stat(dest_dir).st_dev:
+    # stesso disco: sposta la VOCE dentro la cartella gia' aperta (dir_fd), non un percorso
+    os.rename(parti[-1], dest, src_dir_fd=dfd)
+    try:
+        fd = os.open(dest, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        os.unlink(dest)  # scambiata con un link: togliamo il link (unlink non segue i link)
+        esci(3)
+    d2 = os.fstat(fd)
+    if (d2.st_dev, d2.st_ino) != (st.st_dev, st.st_ino):
+        # scambiata con un altro file dell'utente (i suoi, non di sistema): rimettiamolo a posto
+        os.close(fd)
+        try:
+            os.rename(dest, parti[-1], dst_dir_fd=dfd)
+        except OSError:
+            os.unlink(dest)
+        esci(3)
+    os.fchown(fd, 0, 0)
+    os.fchmod(fd, 0o600)
+    os.close(fd)
+else:
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fs, "rb", closefd=False) as s, os.fdopen(fd, "wb", closefd=False) as d:
+            shutil.copyfileobj(s, d, 8 * 1024 * 1024)
+            d.flush()
+            os.fsync(fd)
+        os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+os.close(fs)
+os.close(dfd)
+print(dest)

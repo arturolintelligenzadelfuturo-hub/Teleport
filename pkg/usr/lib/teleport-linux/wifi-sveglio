@@ -1,0 +1,21 @@
+#!/bin/sh
+# Teleport: durante il trasferimento spegne il risparmio energetico del Wi-Fi,
+# alla fine lo rimette com'era. Non cambia nessuna impostazione salvata.
+# Uso (via pkexec, senza password per l'utente davanti al PC):
+#   wifi-sveglio spegni SCHEDA   -> stampa "era:on" o "era:off"
+#   wifi-sveglio accendi SCHEDA
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+azione="${1:-}"; dev="${2:-}"
+case "$dev" in ''|*[!A-Za-z0-9_.-]*) echo "scheda non valida" >&2; exit 2;; esac
+[ "${#dev}" -le 15 ] || { echo "scheda non valida" >&2; exit 2; }
+[ -d "/sys/class/net/$dev/wireless" ] || [ -d "/sys/class/net/$dev/phy80211" ] || { echo "non e' una scheda Wi-Fi" >&2; exit 2; }
+[ -x /usr/sbin/iw ] || exit 0
+case "$azione" in
+  spegni)
+    if /usr/sbin/iw dev "$dev" get power_save 2>/dev/null | grep -q ': on'; then echo "era:on"; else echo "era:off"; fi
+    /usr/sbin/iw dev "$dev" set power_save off ;;
+  accendi)
+    /usr/sbin/iw dev "$dev" set power_save on ;;
+  *) echo "azione non valida" >&2; exit 2;;
+esac
