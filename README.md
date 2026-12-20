@@ -39,6 +39,89 @@ Il PC vecchio non ha Teleport? Dal PC nuovo: «Il PC vecchio non ha Teleport?» 
 
 Requisiti: Python 3.11+, GTK 4, libadwaita, openssl, Avahi (per trovare il PC da solo).
 
+
+# Teleport Linux
+
+**From your old PC to your new one, wirelessly.** Teleport Linux transfers files, settings, browsers, Wi-Fi networks, keys, and virtual machines from an old Linux PC to a new Linux PC over your home network.
+
+## How to use it
+
+1. Open Teleport on both PCs, connected to the same home network.
+2. On the new PC, select **"This is the NEW PC"**; on the old one, select **"This is the OLD PC"**.
+3. The new PC automatically discovers the old one. Enter the **6-digit code** displayed on the old PC. The connection is established as soon as you enter the last digit.
+4. Everything is selected by default. You can deselect entire categories or click **"Choose files"** to select individual files and folders (with **Select all / Deselect all**).
+5. Click **"Transfer"**.
+
+Does the old PC not have Teleport? From the new PC: "Does the old PC not have Teleport?" › "Prepare Teleport for the old PC". The old PC downloads a single file (`teleport-linux.pyz`) and runs it without installing anything.
+
+## During the transfer
+
+- A segmented progress bar transitions from red to green, displaying the percentage, GB transferred, transfer speed, and estimated time remaining.
+- **Your PC will not go into suspend mode** (including the screen and Wi-Fi) until the transfer is complete.
+- **If the network connection drops, the transfer automatically resumes** from where it stopped, even in the middle of a large file.
+- If the two PCs have **different versions**, the older one automatically updates itself using the newer version.
+
+## Security
+
+- The code is never transmitted over the network: both PCs verify it using **SPAKE2**, bound to the old PC's one-time **TLS 1.3** certificate. Man-in-the-middle attacks are prevented.
+- After 3 incorrect codes, the old PC terminates the session.
+- Home network only (private IP addresses); the firewall opens only for Teleport and closes again when the transfer finishes.
+- Received files are extracted securely (no paths outside the home directory and no special files).
+- No data is sent to the Internet.
+
+## Installation
+
+| **System** | **Package** |
+| --- | --- |
+| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.1.0_all.deb` |
+| Any Linux distribution, no installation required | `python3 -I teleport-linux.pyz` |
+| Fedora, Arch and others | AppImage and Flatpak in preparation |
+
+Requirements: Python 3.11+, GTK 4, libadwaita, openssl, Avahi (for automatic PC discovery).
+
+# Teleport Linux
+
+**De votre ancien PC vers votre nouveau PC, sans fil.** Teleport Linux transfère les fichiers, les paramètres, les navigateurs, les réseaux Wi-Fi, les clés et les machines virtuelles d'un ancien PC Linux vers un nouveau PC Linux, via votre réseau domestique.
+
+## Comment l'utiliser
+
+1. Ouvrez Teleport sur les deux PC, connectés au même réseau domestique.
+2. Sur le nouveau PC, sélectionnez **« Ceci est le NOUVEAU PC »** ; sur l'ancien, sélectionnez **« Ceci est l'ANCIEN PC »**.
+3. Le nouveau PC détecte automatiquement l'ancien. Saisissez le **code à 6 chiffres** affiché sur l'ancien PC : la connexion s'établit dès que vous saisissez le dernier chiffre.
+4. Tout est sélectionné par défaut. Vous pouvez désélectionner des catégories entières ou cliquer sur **« Choisir les fichiers »** pour sélectionner individuellement des fichiers et des dossiers (avec **Tout sélectionner / Tout désélectionner**).
+5. Cliquez sur **« Transférer »**.
+
+Teleport n'est pas installé sur l'ancien PC ? Depuis le nouveau PC : « L'ancien PC n'a pas Teleport ? » › « Préparer Teleport pour l'ancien PC ». L'ancien PC télécharge un seul fichier (`teleport-linux.pyz`) et l'exécute sans rien installer.
+
+## Pendant le transfert
+
+- Une barre de progression segmentée passe du rouge au vert et affiche le pourcentage, les Go transférés, la vitesse et le temps restant estimé.
+- **Le PC ne passe pas en mode veille** (ni l'écran, ni le Wi-Fi) tant que la copie n'est pas terminée.
+- **Si la connexion réseau est interrompue, le transfert reprend automatiquement** là où il s'était arrêté, même au milieu d'un fichier volumineux.
+- Si les deux PC utilisent des **versions différentes**, le plus ancien se met automatiquement à jour à partir du plus récent.
+
+## Sécurité
+
+- Le code ne circule jamais sur le réseau : les deux PC le vérifient à l'aide de **SPAKE2**, lié au certificat temporaire **TLS 1.3** de l'ancien PC. Les attaques de type homme du milieu (man-in-the-middle) sont empêchées.
+- Après 3 codes incorrects, l'ancien PC met fin à la session.
+- Réseau domestique uniquement (adresses IP privées) ; le pare-feu n'autorise l'accès que pour Teleport et referme cet accès à la fin du transfert.
+- Les fichiers reçus sont extraits de manière sécurisée (aucun chemin en dehors du répertoire personnel, aucun fichier spécial).
+- Aucune donnée n'est envoyée sur Internet.
+
+## Installation
+
+| **Système** | **Paquet** |
+| --- | --- |
+| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.1.0_all.deb` |
+| Toute distribution Linux, sans installation | `python3 -I teleport-linux.pyz` |
+| Fedora, Arch et autres | AppImage et Flatpak en préparation |
+
+Prérequis : Python 3.11+, GTK 4, libadwaita, openssl, Avahi (pour la détection automatique des PC).
+
+## Compilation
+
+## Building
+
 ## Compilare
 
 ```sh
