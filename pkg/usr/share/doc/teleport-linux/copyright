@@ -13,7 +13,7 @@ License: GPL-3.0-or-later
  On Debian systems, the complete text of the GNU General Public License
  version 3 can be found in "/usr/share/common-licenses/GPL-3".
 
-Files: usr/share/icons/* usr/lib/teleport-linux/arturo-project.png
+Files: usr/share/icons/* usr/lib/teleport-linux/arturo-project.png usr/lib/teleport-linux/banner.jpg
 Copyright: 2026 Arturo Project Studio
 License: proprietary-trademark
  The Teleport Linux name and logo are trademarks of Arturo Project Studio. They are

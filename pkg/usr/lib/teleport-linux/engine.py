@@ -40,7 +40,7 @@ VERSION = 3  # 2: codice con SPAKE2 e ripresa; 3: scelta dei singoli file
 # Versione del programma (uguale al pacchetto .deb). Dalla 1.0.12 i due PC se la dicono
 # dopo il codice: se il PC vecchio ha una versione piu' vecchia, prende quella nuova dal
 # PC nuovo e riparte da solo (stesso codice, stessa porta).
-VERSIONE_APP = "1.1.0"
+VERSIONE_APP = "1.2.0"
 MAX_AGGIORNAMENTO = 50 * 1024 * 1024
 SERVICE = "_teleport-linux._tcp"
 LIB = os.path.dirname(os.path.abspath(__file__))

@@ -10,6 +10,7 @@ mkdir -p dist
 S=$(mktemp -d)
 cp portatile/__main__.py "$L/engine.py" "$L/tr.py" "$L/app.py" "$L/vm-sistema" "$S/"
 cp pkg/usr/share/icons/hicolor/128x128/apps/teleport-linux.png "$S/"
+cp "$L/inizio.ogg" "$L/fine.ogg" "$L/banner.jpg" "$L/arturo-project.png" "$S/"
 find "$S" -exec touch -d @1765929600 {} +
 python3 -m zipapp "$S" -o "$L/teleport-linux-portatile.pyz" -p "/usr/bin/env python3" -c
 chmod 644 "$L/teleport-linux-portatile.pyz"

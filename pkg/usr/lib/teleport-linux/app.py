@@ -14,6 +14,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+try:  # per l'animazione del portale; senza, si vede il logo fermo
+    gi.require_foreign("cairo")
+    CAIRO = True
+except ImportError:
+    CAIRO = False
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine  # noqa: E402
@@ -24,26 +29,63 @@ ICONA = "teleport-linux"
 # Link per le donazioni (crediti). Vuoto: il pulsante PayPal non compare.
 PAYPAL_URL = "https://paypal.me/ArturoDelFuturo"
 YOUTUBE_URL = "https://www.youtube.com/@ArturoProjectStudio"
+# social nel menu del pie' di pagina: (testo, link). Per aggiungerne uno basta una riga.
+SOCIAL = [("YouTube · @ArturoProjectStudio", YOUTUBE_URL),
+          ("PayPal · sostieni il progetto", PAYPAL_URL)]
 LIB = os.path.dirname(os.path.abspath(__file__))
+# dove cercare suoni, banner e loghi (Teleport portatile aggiunge la sua cartella temporanea)
+RISORSE = [LIB, os.path.join(LIB, "..", "..", "share", "icons", "hicolor", "256x256", "apps")]
+
+
+def risorsa(nome):
+    for d in RISORSE:
+        f = os.path.join(d, nome)
+        if os.path.isfile(f):
+            return f
+    return None
+
+
+def suona(nome):
+    """Suono di inizio o fine Teleport. Senza audio non succede niente."""
+    f = risorsa(nome)
+    if not f or os.environ.get("TELEPORT_MUTO"):
+        return
+    import shutil
+    import subprocess
+    for cmd in ("pw-play", "paplay"):
+        exe = shutil.which(cmd)
+        if exe:
+            try:
+                subprocess.Popen([exe, f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                return
+            except OSError:
+                pass
+    try:  # ultima strada: il lettore di GTK (serve il backend GStreamer)
+        m = Gtk.MediaFile.new_for_filename(f)
+        m.play()
+        suona._tieni = m  # resta vivo finche' suona
+    except Exception:  # noqa: BLE001 - un suono non deve mai fermare il Teleport
+        pass
 
 CSS = b"""
 @define-color accent_bg_color #1e6fe0;
 @define-color accent_color #1e6fe0;
 @define-color accent_fg_color #ffffff;
-@define-color window_bg_color #f5f8fc;
+@define-color window_bg_color #dde2e8;
 @define-color window_fg_color #1f2937;
-@define-color headerbar_bg_color #ffffff;
-@define-color card_bg_color #ffffff;
-window.teleport { background: #f5f8fc; color: #1f2937; }
-window.teleport headerbar { background: #ffffff; box-shadow: inset 0 -1px #dde5f0; color: #0b2a55; }
-window.teleport .boxed-list { border-radius: 14px; border: 1px solid #dde5f0; box-shadow: none; }
-window.teleport .card { background: #ffffff; border: 1px solid #dde5f0; border-radius: 18px; box-shadow: none; }
-.scelta { padding: 24px 18px; border-radius: 20px; background: #ffffff; border: 1px solid #c7d3e3; transition: all 150ms; }
+@define-color headerbar_bg_color #ccd3dc;
+@define-color card_bg_color #f4f6f9;
+window.teleport { background: #dde2e8; color: #1f2937; }
+window.teleport headerbar { background: #ccd3dc; box-shadow: inset 0 -1px #b9c2ce; color: #0b2a55; }
+window.teleport .boxed-list { border-radius: 14px; border: 1px solid #c3ccd8; box-shadow: none; }
+window.teleport .card { background: #f4f6f9; border: 1px solid #c3ccd8; border-radius: 18px; box-shadow: none; }
+.scelta { padding: 24px 18px; border-radius: 20px; background: #f4f6f9; border: 1px solid #c7d3e3; transition: all 150ms; }
 .scelta:hover { border: 2px solid #1e6fe0; background: #f0f6ff; }
 .scelta image { margin-bottom: 8px; color: #1e6fe0; }
 .scelta .heading { color: #0b2a55; font-size: 1.1em; }
 .codice { font-size: 46px; font-weight: 800; letter-spacing: 10px; font-family: monospace; color: #0b2a55;
-          background: #ffffff; border-radius: 18px; padding: 12px 26px; border: 1px solid #c7d3e3; }
+          background: #f4f6f9; border-radius: 18px; padding: 12px 26px; border: 1px solid #c7d3e3; }
 entry.codice { caret-color: #1e6fe0; }
 .indirizzo { font-size: 24px; font-weight: 800; font-family: monospace; color: #0b2a55; }
 .titolone { font-size: 30px; font-weight: 800; color: #0b2a55; }
@@ -54,18 +96,117 @@ window.teleport .dim-label { color: #4b5563; opacity: 1; }
 button.suggested-action { background: linear-gradient(90deg, #1e6fe0, #1aa7e8); color: #ffffff; }
 button.suggested-action:hover { background: linear-gradient(90deg, #1a63c9, #1796d0); }
 button.suggested-action:disabled { background: #c7d3e3; color: #ffffff; }
-.trovato { background: #ffffff; border: 2px solid #1e6fe0; border-radius: 14px; }
+.trovato { background: #f4f6f9; border: 2px solid #1e6fe0; border-radius: 14px; }
 .trovato:hover { background: #f0f6ff; }
 .sistema-os { font-weight: 800; background: #e6f0fd; color: #0b2a55; border-radius: 999px; padding: 4px 12px; }
 .rete { font-size: 13px; color: #1e6fe0; }
-.quadretto { min-height: 18px; min-width: 8px; border-radius: 4px; background: #dde5f0; }
+.quadretto { min-height: 18px; min-width: 8px; border-radius: 4px; background: #c3ccd8; }
 .pct { font-size: 15px; font-weight: 800; }
-.etichetta { background: #ffffff; border: 1px solid #dde5f0; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: #4b5563; }
+.etichetta { background: #f4f6f9; border: 1px solid #c3ccd8; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: #4b5563; }
 .etichetta image { color: #1e6fe0; }
-.crediti { background: #ffffff; border: 1px solid #dde5f0; border-radius: 16px; padding: 14px 16px; }
+.crediti { background: #f4f6f9; border: 1px solid #c3ccd8; border-radius: 16px; padding: 14px 16px; }
 button.paypal { background: #0b2a55; color: #ffffff; }
 button.paypal:hover { background: #12386f; }
+menubutton.marchio-menu > button { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #0b2a55;
+                                   padding: 2px 8px; min-height: 0; background: none; }
+menubutton.marchio-menu > button:hover { background: #ccd3dc; }
+.banner { border-radius: 14px; }
 """
+
+
+def Portale(**kw):  # noqa: N802 - si usa come un widget
+    """Il portale animato se c'e' cairo per Python, altrimenti il logo fermo."""
+    return PortaleAnimato(**kw) if CAIRO else Gtk.Image(icon_name=ICONA, pixel_size=128, **kw)
+
+
+class PortaleAnimato(Gtk.DrawingArea):
+    """Animazione durante il Teleport: i file saltano dal PC vecchio nel portale (col logo al centro,
+    che pulsa) ed escono nel PC nuovo. Disegnata con cairo: niente file in piu'."""
+
+    def __init__(self, **kw):
+        super().__init__(content_height=150, content_width=360, halign=Gtk.Align.CENTER, **kw)
+        self.t = 0.0
+        self.logo = None
+        f = risorsa("teleport-linux.png")
+        if f:
+            try:
+                from gi.repository import GdkPixbuf
+                self.logo = GdkPixbuf.Pixbuf.new_from_file_at_size(f, 64, 64)
+            except Exception:  # noqa: BLE001 - senza logo il portale resta vuoto
+                self.logo = None
+        self.set_draw_func(self.disegna)
+        self.add_tick_callback(self.tic)
+        self.set_accessible_role(Gtk.AccessibleRole.IMG)
+
+    def tic(self, _w, clock):
+        if Gtk.Settings.get_default().get_property("gtk-enable-animations"):
+            self.t = clock.get_frame_time() / 1e6
+            self.queue_draw()
+        return True
+
+    @staticmethod
+    def monitor(cr, x, y):
+        cr.set_source_rgb(0.043, 0.165, 0.333)  # navy del logo
+        cr.rectangle(x, y, 92, 64)
+        cr.fill()
+        cr.set_source_rgb(0.957, 0.965, 0.976)
+        cr.rectangle(x + 4, y + 4, 84, 56)
+        cr.fill()
+        cr.set_source_rgb(0.043, 0.165, 0.333)
+        cr.rectangle(x + 39, y + 64, 14, 12)
+        cr.rectangle(x + 28, y + 75, 36, 4)
+        cr.fill()
+
+    def disegna(self, _a, cr, w, h):
+        import math
+        cr.translate((w - 360) / 2, (h - 150) / 2)
+        self.monitor(cr, 0, 36)
+        self.monitor(cr, 268, 36)
+        cx, cy, t = 180, 68, self.t
+        # alone
+        for r, a in ((52, 0.10), (46, 0.16)):
+            cr.set_source_rgba(0.133, 0.827, 0.933, a)
+            cr.arc(cx, cy, r, 0, 2 * math.pi)
+            cr.fill()
+        # anello che gira: archi blu e azzurri
+        cr.set_line_width(7)
+        for i in range(6):
+            a0 = t * 4 + i * math.pi / 3
+            cr.set_source_rgb(*((0.118, 0.435, 0.878) if i % 2 else (0.133, 0.827, 0.933)))
+            cr.arc(cx, cy, 40, a0, a0 + math.pi / 4)
+            cr.stroke()
+        # logo al centro che pulsa
+        s = 1 + 0.07 * math.sin(t * 5)
+        cr.save()
+        cr.translate(cx, cy)
+        cr.scale(s, s)
+        cr.arc(0, 0, 32, 0, 2 * math.pi)
+        cr.set_source_rgb(1, 1, 1)
+        cr.fill_preserve()
+        cr.clip()
+        if self.logo:
+            from gi.repository import Gdk
+            Gdk.cairo_set_source_pixbuf(cr, self.logo, -32, -32)
+            cr.paint()
+        cr.restore()
+        # file che volano: arco dal vecchio al portale, poi dal portale al nuovo
+        colori = ((0.118, 0.435, 0.878), (0.133, 0.827, 0.933), (0.043, 0.165, 0.333))
+        for k in range(3):
+            p = (t / 2.1 + k / 3) % 1
+            if p < 0.5:
+                q = p / 0.5
+                x0, x1, sc = 70, cx, 1 - 0.8 * q
+            else:
+                q = (p - 0.5) / 0.5
+                x0, x1, sc = cx, 290, 0.2 + 0.8 * q
+            x = x0 + (x1 - x0) * q
+            y = cy - 45 * math.sin(math.pi * q)
+            if 0.42 < p < 0.58:
+                continue  # dentro il portale
+            cr.set_source_rgb(*colori[k])
+            ww, hh = 14 * sc, 18 * sc
+            cr.rectangle(x - ww / 2, y - hh / 2, ww, hh)
+            cr.fill()
 
 
 class Velocita:
@@ -250,15 +391,24 @@ class Finestra(Adw.ApplicationWindow):
     def piede(self):
         """Riga in fondo, sempre visibile: versione, link (YouTube, PayPal) e logo Arturo Project."""
         riga = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_bottom=8, margin_top=2)
-        riga.append(Gtk.Label(label=f"TELEPORT LINUX {engine.VERSIONE_APP} · ARTURO PROJECT STUDIO",
-                              css_classes=["marchio"], selectable=True))
-        for testo, url in (("YouTube", YOUTUBE_URL), ("PayPal", PAYPAL_URL)):
+        # la scritta si clicca e apre i social con i loro link
+        menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pop = Gtk.Popover(child=menu)
+        for testo, url in SOCIAL:
             if url:
-                riga.append(Gtk.Label(label="·", css_classes=["marchio"]))
-                b = Gtk.LinkButton(uri=url, label=testo, css_classes=["link-piede"], tooltip_text=url)
-                riga.append(b)
-        logo = os.path.join(LIB, "arturo-project.png")
-        if os.path.isfile(logo):
+                b = Gtk.Button(label=T(testo), css_classes=["flat"], tooltip_text=url)
+                b.get_child().set_xalign(0)
+                b.connect("clicked", lambda _b, u=url: (pop.popdown(), self.apri_uri(u)))
+                menu.append(b)
+        crediti = Gtk.Button(label=T("Crediti"), css_classes=["flat"])
+        crediti.get_child().set_xalign(0)
+        crediti.connect("clicked", lambda *_: (pop.popdown(), self.mostra_crediti()))
+        menu.append(crediti)
+        riga.append(Gtk.MenuButton(label=f"TELEPORT LINUX {engine.VERSIONE_APP} · ARTURO PROJECT STUDIO",
+                                   popover=pop, css_classes=["marchio-menu"], direction=Gtk.ArrowType.UP,
+                                   tooltip_text=T("Social e link")))
+        logo = risorsa("arturo-project.png")
+        if logo:
             img = Gtk.Image.new_from_file(logo)
             img.set_pixel_size(28)
             img.set_tooltip_text("Arturo Project Studio")
@@ -288,12 +438,21 @@ class Finestra(Adw.ApplicationWindow):
         box.append(Gtk.Label(label=T("Versione {v}", v=engine.VERSIONE_APP), css_classes=["heading"]))
         box.append(Gtk.Label(label=T("Porta file, app e impostazioni dal vecchio PC al nuovo, senza fili."),
                              wrap=True, justify=Gtk.Justification.CENTER))
-        logo = os.path.join(LIB, "arturo-project.png")
-        if os.path.isfile(logo):
+        logo = risorsa("arturo-project.png")
+        if logo:
             img = Gtk.Image.new_from_file(logo)
             img.set_pixel_size(72)
             img.set_margin_top(6)
             box.append(img)
+        banner = risorsa("banner.jpg")
+        if banner:
+            pic = Gtk.Picture.new_for_filename(banner)
+            pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+            pic.set_can_shrink(True)
+            pic.set_size_request(-1, 250)
+            pic.add_css_class("banner")
+            pic.set_alternative_text("Arturo Project Studio")
+            box.append(pic)
         box.append(Gtk.Label(label="© 2026 Arturo Project Studio", css_classes=["dim-label"]))
         riga = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=6)
         if YOUTUBE_URL:
@@ -458,7 +617,10 @@ class Finestra(Adw.ApplicationWindow):
     # ------------------------------------------------------------ PC vecchio
     def pagina_invio(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        box.append(Gtk.Image(icon_name="teleport-linux", pixel_size=96))
+        self.img_invio = Gtk.Image(icon_name="teleport-linux", pixel_size=96)
+        box.append(self.img_invio)
+        self.portale_invio = Portale(visible=False)
+        box.append(self.portale_invio)
         box.append(Gtk.Label(label=T("Sul PC nuovo apri Teleport, scegli\n«Questo è il PC NUOVO» e scrivi questo codice:"),
                              justify=Gtk.Justification.CENTER, wrap=True))
         self.lbl_codice = Gtk.Label(label="··· ···", css_classes=["codice"])
@@ -494,6 +656,8 @@ class Finestra(Adw.ApplicationWindow):
         self.lbl_stato_invio.set_label(T("Preparo la connessione sicura…"))
         self.bar_invio.set_visible(False)
         self.etichette_invio.set_visible(False)
+        self.img_invio.set_visible(True)
+        self.portale_invio.set_visible(False)
         self.vel_invio = None
 
         def avvisa(evento, dati):
@@ -535,6 +699,10 @@ class Finestra(Adw.ApplicationWindow):
                                              "da solo: lascia aperto Teleport su tutti e due i PC."))
         elif evento == "progresso":
             fatti, tot, nome = dati
+            if not self.portale_invio.get_visible():
+                suona("inizio.ogg")
+                self.img_invio.set_visible(False)
+                self.portale_invio.set_visible(True)
             self.bar_invio.set_visible(True)
             self.etichette_invio.set_visible(True)
             self.bar_invio.set_fraction(min(1.0, fatti / max(tot, 1)))
@@ -545,6 +713,7 @@ class Finestra(Adw.ApplicationWindow):
             self.lbl_stato_invio.set_label(testo_fase(fatti, tot, nome) + "\n" + T("Non spegnere i PC."))
         elif evento == "fatto":
             self.sveglio(False)
+            suona("fine.ogg")
             self.invio = None
             self.lbl_finito.set_label(T("Fatto! Tutto è arrivato sul PC nuovo.\nSu questo PC la connessione è chiusa."))
             self.mostra("finito")
@@ -1164,7 +1333,7 @@ class Finestra(Adw.ApplicationWindow):
 
     def pagina_progresso(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.CENTER)
-        box.append(Gtk.Image(icon_name="teleport-linux", pixel_size=128))
+        box.append(Portale())
         self.lbl_prog = Gtk.Label(label=T("Teleport in corso…"), css_classes=["title-2"], wrap=True,
                                   justify=Gtk.Justification.CENTER)
         box.append(self.lbl_prog)
@@ -1213,6 +1382,7 @@ class Finestra(Adw.ApplicationWindow):
             ui(self.lbl_prog.set_label, testo)
 
         self.sveglio(True)
+        suona("inizio.ogg")
 
         def lavora():
             try:
@@ -1295,6 +1465,7 @@ class Finestra(Adw.ApplicationWindow):
 
     def concluso(self, fatto, app, backup, saltati, vms=()):
         self.sveglio(False)
+        suona("fine.ogg")
         self.mostra_vm(vms)
         testo = T("Teleport completato!\nArrivati: {x}.", x=", ".join(T(f) for f in fatto) or T("niente"))
         if saltati:

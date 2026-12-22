@@ -49,8 +49,15 @@ def icona():
     try:
         with zipfile.ZipFile(QUI) as z:
             dati = z.read("teleport-linux.png")
-        with open(os.path.join(TMP, "teleport-linux.png"), "wb") as f:
-            f.write(dati)
+            with open(os.path.join(TMP, "teleport-linux.png"), "wb") as f:
+                f.write(dati)
+            # suoni, banner e logo Arturo: se mancano, l'app va avanti senza
+            for nome in ("inizio.ogg", "fine.ogg", "banner.jpg", "arturo-project.png"):
+                try:
+                    with open(os.path.join(TMP, nome), "wb") as f:
+                        f.write(z.read(nome))
+                except KeyError:
+                    pass
         return TMP
     except (OSError, KeyError, zipfile.BadZipFile):
         return None
@@ -235,7 +242,10 @@ def main():
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         import app
         from gi.repository import GLib
-        a = app.App(invia=True, icone=icona())
+        ic = icona()
+        if ic:
+            app.RISORSE.append(ic)
+        a = app.App(invia=True, icone=ic)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (a.quit(), False)[1])
         return a.run([sys.argv[0]])
     if schermo() and gtk3():
