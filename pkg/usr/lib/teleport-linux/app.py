@@ -441,9 +441,11 @@ class Finestra(Adw.ApplicationWindow):
         logo = risorsa("arturo-project.png")
         if logo:
             img = Gtk.Image.new_from_file(logo)
-            img.set_pixel_size(72)
-            img.set_margin_top(6)
+            img.set_pixel_size(150)
+            img.set_margin_top(10)
+            img.set_tooltip_text("Arturo Project Studio")
             box.append(img)
+            box.append(Gtk.Label(label="Arturo Project Studio", css_classes=["title-3"]))
         banner = risorsa("banner.jpg")
         if banner:
             pic = Gtk.Picture.new_for_filename(banner)
@@ -1449,6 +1451,12 @@ class Finestra(Adw.ApplicationWindow):
         t.append(Gtk.Label(label=T("Ti è stato utile? Offrimi un caffè.") if PAYPAL_URL
                            else T("Software libero, licenza GPL 3.0"), xalign=0, css_classes=["dim-label"], wrap=True))
         su.append(t)
+        logo = risorsa("arturo-project.png")
+        if logo:
+            img = Gtk.Image.new_from_file(logo)
+            img.set_pixel_size(64)
+            img.set_tooltip_text("Arturo Project Studio")
+            su.append(img)
         r.append(su)
         giu = Gtk.Box(spacing=10, halign=Gtk.Align.END)
         if YOUTUBE_URL:
