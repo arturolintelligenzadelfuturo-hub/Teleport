@@ -4,6 +4,10 @@
 
 **Dal vecchio PC al nuovo, senza fili.** Teleport Linux porta file, impostazioni, browser, reti Wi-Fi, chiavi e macchine virtuali da un vecchio PC Linux a un nuovo PC Linux, sulla rete di casa.
 
+**Scarica / Download / Télécharger 1.1.0:** [teleport-linux_1.1.0_all.deb](releases/1.1.0/teleport-linux_1.1.0_all.deb) · [teleport-linux.pyz](releases/1.1.0/teleport-linux.pyz) · [SHA256SUMS](releases/1.1.0/SHA256SUMS) · [note](releases/1.1.0/NOTE.md)
+
+<p align="center"><img src="docs/schermate.png" alt="Teleport Linux" width="820"></p>
+
 ## Come si usa
 
 1. Apri Teleport sui due PC, collegati alla stessa rete di casa.
