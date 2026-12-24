@@ -54,9 +54,10 @@ def icona():
             # suoni, banner e logo Arturo: se mancano, l'app va avanti senza
             for nome in ("inizio.ogg", "fine.ogg", "banner.jpg", "arturo-project.png"):
                 try:
+                    dati = z.read(nome)  # prima leggo: se manca, nessun file vuoto in TMP
                     with open(os.path.join(TMP, nome), "wb") as f:
-                        f.write(z.read(nome))
-                except KeyError:
+                        f.write(dati)
+                except (KeyError, OSError):
                     pass
         return TMP
     except (OSError, KeyError, zipfile.BadZipFile):

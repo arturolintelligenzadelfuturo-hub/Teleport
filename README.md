@@ -4,7 +4,7 @@
 
 **Dal vecchio PC al nuovo, senza fili.** Teleport Linux porta file, impostazioni, browser, reti Wi-Fi, chiavi e macchine virtuali da un vecchio PC Linux a un nuovo PC Linux, sulla rete di casa.
 
-**Scarica / Download / Télécharger 1.2.1:** [teleport-linux_1.2.1_all.deb](releases/1.2.1/teleport-linux_1.2.1_all.deb) · [teleport-linux.pyz](releases/1.2.1/teleport-linux.pyz) · [SHA256SUMS](releases/1.2.1/SHA256SUMS) · [note](releases/1.2.1/NOTE.md)
+**Scarica / Download / Télécharger 1.2.2:** [teleport-linux_1.2.2_all.deb](releases/1.2.2/teleport-linux_1.2.2_all.deb) · [teleport-linux.pyz](releases/1.2.2/teleport-linux.pyz) · [SHA256SUMS](releases/1.2.2/SHA256SUMS) · [note](releases/1.2.2/NOTE.md)
 
 <p align="center"><img src="docs/schermate.png" alt="Teleport Linux" width="820"></p>
 
@@ -37,7 +37,7 @@ Il PC vecchio non ha Teleport? Dal PC nuovo: «Il PC vecchio non ha Teleport?» 
 
 | Sistema | Pacchetto |
 |---|---|
-| Debian, Ubuntu e derivate | `sudo apt install ./teleport-linux_1.2.1_all.deb` |
+| Debian, Ubuntu e derivate | `sudo apt install ./teleport-linux_1.2.2_all.deb` |
 | Qualunque Linux, senza installare | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch e altri | AppImage e Flatpak in preparazione |
 
@@ -77,7 +77,7 @@ Does the old PC not have Teleport? From the new PC: "Does the old PC not have Te
 
 | **System** | **Package** |
 | --- | --- |
-| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.2.1_all.deb` |
+| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.2.2_all.deb` |
 | Any Linux distribution, no installation required | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch and others | AppImage and Flatpak in preparation |
 
@@ -116,7 +116,7 @@ Teleport n'est pas installé sur l'ancien PC ? Depuis le nouveau PC : « L'ancie
 
 | **Système** | **Paquet** |
 | --- | --- |
-| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.2.1_all.deb` |
+| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.2.2_all.deb` |
 | Toute distribution Linux, sans installation | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch et autres | AppImage et Flatpak en préparation |
 

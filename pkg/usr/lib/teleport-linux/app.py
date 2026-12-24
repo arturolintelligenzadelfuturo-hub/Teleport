@@ -29,8 +29,19 @@ ICONA = "teleport-linux"
 # Link per le donazioni (crediti). Vuoto: il pulsante PayPal non compare.
 PAYPAL_URL = "https://paypal.me/ArturoDelFuturo"
 YOUTUBE_URL = "https://www.youtube.com/@ArturoProjectStudio"
+# sito internet di Arturo Project Studio (crediti e menu in basso). Vuoto: la voce non compare.
+SITO_URL = "https://arturoprojectstudio.com"
+
+
+def dominio(url):
+    """https://www.esempio.it/ -> esempio.it (per mostrarlo nei crediti)."""
+    d = url.split("://", 1)[-1].split("/", 1)[0]
+    return d[4:] if d.startswith("www.") else d
+
+
 # social nel menu del pie' di pagina: (testo, link). Per aggiungerne uno basta una riga.
-SOCIAL = [("YouTube · @ArturoProjectStudio", YOUTUBE_URL),
+SOCIAL = [("Sito web", SITO_URL),
+          ("YouTube · @ArturoProjectStudio", YOUTUBE_URL),
           ("PayPal · sostieni il progetto", PAYPAL_URL)]
 LIB = os.path.dirname(os.path.abspath(__file__))
 # dove cercare suoni, banner e loghi (Teleport portatile aggiunge la sua cartella temporanea)
@@ -52,12 +63,14 @@ def suona(nome):
         return
     import shutil
     import subprocess
-    for cmd in ("pw-play", "paplay"):
+    # paplay va sia con PulseAudio sia con PipeWire (pipewire-pulse); pw-play solo con PipeWire
+    for cmd in ("paplay", "pw-play"):
         exe = shutil.which(cmd)
         if exe:
             try:
-                subprocess.Popen([exe, f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                p = subprocess.Popen([exe, f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *_: p.poll())  # niente zombie
                 return
             except OSError:
                 pass
@@ -124,7 +137,8 @@ class PortaleAnimato(Gtk.DrawingArea):
     che pulsa) ed escono nel PC nuovo. Disegnata con cairo: niente file in piu'."""
 
     def __init__(self, **kw):
-        super().__init__(content_height=150, content_width=360, halign=Gtk.Align.CENTER, **kw)
+        super().__init__(content_height=150, content_width=360, halign=Gtk.Align.CENTER,
+                         accessible_role=Gtk.AccessibleRole.IMG, **kw)
         self.t = 0.0
         self.logo = None
         f = risorsa("teleport-linux.png")
@@ -136,7 +150,6 @@ class PortaleAnimato(Gtk.DrawingArea):
                 self.logo = None
         self.set_draw_func(self.disegna)
         self.add_tick_callback(self.tic)
-        self.set_accessible_role(Gtk.AccessibleRole.IMG)
 
     def tic(self, _w, clock):
         if Gtk.Settings.get_default().get_property("gtk-enable-animations"):
@@ -396,7 +409,8 @@ class Finestra(Adw.ApplicationWindow):
         pop = Gtk.Popover(child=menu)
         for testo, url in SOCIAL:
             if url:
-                b = Gtk.Button(label=T(testo), css_classes=["flat"], tooltip_text=url)
+                etichetta = T(testo) + (" · " + dominio(url) if url == SITO_URL else "")
+                b = Gtk.Button(label=etichetta, css_classes=["flat"], tooltip_text=url)
                 b.get_child().set_xalign(0)
                 b.connect("clicked", lambda _b, u=url: (pop.popdown(), self.apri_uri(u)))
                 menu.append(b)
@@ -456,6 +470,9 @@ class Finestra(Adw.ApplicationWindow):
             pic.set_alternative_text("Arturo Project Studio")
             box.append(pic)
         box.append(Gtk.Label(label="© 2026 Arturo Project Studio", css_classes=["dim-label"]))
+        if SITO_URL:
+            box.append(Gtk.LinkButton(uri=SITO_URL, label=dominio(SITO_URL), halign=Gtk.Align.CENTER,
+                                      tooltip_text=T("Sito web")))
         riga = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=6)
         if YOUTUBE_URL:
             b = Gtk.Button(label=T("Canale YouTube"), css_classes=["pill"])
@@ -1459,6 +1476,10 @@ class Finestra(Adw.ApplicationWindow):
             su.append(img)
         r.append(su)
         giu = Gtk.Box(spacing=10, halign=Gtk.Align.END)
+        if SITO_URL:
+            b = Gtk.Button(label=T("Sito web"), css_classes=["pill"], tooltip_text=SITO_URL)
+            b.connect("clicked", lambda *_: self.apri_uri(SITO_URL))
+            giu.append(b)
         if YOUTUBE_URL:
             b = Gtk.Button(label=T("Canale YouTube"), css_classes=["pill"])
             b.connect("clicked", lambda *_: self.apri_uri(YOUTUBE_URL))
