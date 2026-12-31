@@ -1,4 +1,10 @@
-# Teleport Linux 1.4.4
+# Teleport Linux 1.4.5
+
+**IT** All'inizio del trasferimento parte il video del logo (senza audio), poi le icone dei file (documenti, foto, musica, video, cartelle) escono dal PC vecchio, girano nel vortice e arrivano nel PC nuovo, secondo il tipo di file che si sta copiando. Il pinguino ha due piedi. Macchine virtuali: quelle UEFI (disco + .fd) si registrano anche quando il firmware del PC nuovo è diverso; se manca ovmf non si tocca niente e «Aggiungi» lo installa. Le VM rimaste nella cartella «Macchine virtuali» (anche da versioni vecchie) si aggiungono a Virtual Machine Manager dalla pagina iniziale, senza rifare il trasferimento.
+**EN** The transfer opens with the logo video (muted), then typed file icons (documents, photos, music, videos, folders) leave the old PC, turn in the swirl and land in the new one, matching the kind of file being copied. The penguin has two feet. Virtual machines: UEFI ones (disk + .fd) are registered even when the new PC's firmware differs; if ovmf is missing nothing is touched and "Add" installs it. VMs left in the "Virtual machines" folder (also from older versions) can be added to Virtual Machine Manager from the start page, without repeating the transfer.
+**FR** Le transfert commence par la vidéo du logo (sans son), puis des icônes de fichiers (documents, photos, musique, vidéos, dossiers) quittent l'ancien PC, tournent dans le tourbillon et arrivent dans le nouveau, selon le type de fichier copié. Le pingouin a deux pieds. Machines virtuelles : celles en UEFI (disque + .fd) sont enregistrées même si le firmware du nouveau PC est différent ; si ovmf manque, rien n'est touché et « Ajouter » l'installe. Les VM restées dans le dossier « Machines virtuelles » (même d'anciennes versions) s'ajoutent à Virtual Machine Manager depuis la page d'accueil, sans refaire le transfert.
+
+## 1.4.4
 
 **IT** Torna l'animazione con il portale tra i due PC: il vortice del logo gira insieme ai file che passano dal PC vecchio al nuovo, il pinguino al centro sta fermo.
 **EN** The portal animation between the two PCs is back: the logo's swirl turns with the files moving from the old PC to the new one, while the penguin in the middle stays still.

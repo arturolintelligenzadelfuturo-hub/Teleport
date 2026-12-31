@@ -41,7 +41,7 @@ VERSION = 3  # 2: codice con SPAKE2 e ripresa; 3: scelta dei singoli file
 # Versione del programma (uguale al pacchetto .deb). Dalla 1.0.12 i due PC se la dicono
 # dopo il codice: se il PC vecchio ha una versione piu' vecchia, prende quella nuova dal
 # PC nuovo e riparte da solo (stesso codice, stessa porta).
-VERSIONE_APP = "1.4.4"
+VERSIONE_APP = "1.4.5"
 MAX_AGGIORNAMENTO = 50 * 1024 * 1024
 SERVICE = "_teleport-linux._tcp"
 LIB = os.path.dirname(os.path.abspath(__file__))
@@ -3424,6 +3424,7 @@ def importa_vm(cartella, avvisa, dove=None, ripresa=False):
     avvisa(T("Sistemo la VM «{nome}»...", nome=nome))
     h = home()
     nuovi, formati = {}, {}
+    spostati = []  # (da, a) dei file spostati tra le VM dell'utente: se libvirt rifiuta, tornano indietro
     def libvirt_vivo(u):
         r = _virsh(u, "uri", timeout=20)
         return bool(r and r.returncode == 0 and r.stdout.strip())
@@ -3451,6 +3452,10 @@ def importa_vm(cartella, avvisa, dove=None, ripresa=False):
                 motivo("doppia", T("Su questo PC c'è già una VM con lo stesso nome: non l'ho sovrascritta."))
                 ok_virsh = False
                 break
+    if ok_virsh and _vuole_efi(radice) and not efi_presente():
+        # niente firmware UEFI su questo PC: non tocchiamo i file, si registra dopo aver installato ovmf
+        motivo("uefi", T("Manca il firmware UEFI per le VM (pacchetto ovmf)."))
+        ok_virsh = False
     if ok_virsh and ripresa and any(not os.path.isfile(os.path.join(cartella, os.path.basename(str(d.get("arc", "")))))
                                     for d in info.get("dischi", [])):
         # al nuovo tentativo tutti i dischi devono essere ancora nella cartella, se no la VM nascerebbe vuota
@@ -3485,12 +3490,18 @@ def importa_vm(cartella, avvisa, dove=None, ripresa=False):
                 if os.path.exists(dst):
                     dst = _nome_libero(dst)
                 shutil.move(src, dst)
+                spostati.append((src, dst))
                 nuovi[str(d.get("orig"))] = dst
     nvram_nuovo = ""
     nv = info.get("nvram") if isinstance(info.get("nvram"), dict) else None
     if ok_virsh and nv:
         src = os.path.join(cartella, os.path.basename(str(nv.get("arc", ""))))
-        if os.path.isfile(src):
+        if os.path.isfile(src) and not nvram_compatibile(src):
+            # NVRAM fatta per un altro firmware (es. 2 MB contro 4 MB): con quella la VM non parte.
+            # Senza, libvirt ne crea una nuova; Windows e Linux ripartono dal loro avvio di riserva.
+            registro("NVRAM della VM non compatibile con l'UEFI di questo PC: ne uso una nuova")
+            src = ""  # non si usa: con questo firmware non servirebbe (in «Macchine virtuali» resta)
+        if src and os.path.isfile(src):
             base = _nome_sicuro(nome + "_VARS.fd")
             if uri == "system":
                 r = run(["pkexec", os.path.join(LIB, "installa-disco-vm"), src, base], timeout=600)
@@ -3506,6 +3517,7 @@ def importa_vm(cartella, avvisa, dove=None, ripresa=False):
                 if os.path.exists(dst):
                     dst = _nome_libero(dst)
                 shutil.move(src, dst)
+                spostati.append((src, dst))
                 nvram_nuovo = dst
     tpm = os.path.join(cartella, "tpm-stato.tar") if info.get("tpm") else ""
     if ok_virsh and tpm and os.path.isfile(tpm) and UUID_RE.match(uuid):
@@ -3564,9 +3576,15 @@ def importa_vm(cartella, avvisa, dove=None, ripresa=False):
         errore = ((r.stderr if r else "") or "").strip().splitlines()
         errore = errore[-1][:200] if errore else ""
         registro(f"virsh define non riuscito ({uri}): {errore}")
+        for da, a in reversed(spostati):  # i file tornano nella cartella, dove si possono riprovare
+            if os.path.isfile(a) and not os.path.lexists(da):
+                shutil.move(a, da)
+                nuovi = {k: v for k, v in nuovi.items() if v != a}
+                if nvram_nuovo == a:
+                    nvram_nuovo = ""
         e_min = errore.lower()
         if "firmware" in e_min and ("unable to find" in e_min or "no firmware" in e_min or "not found" in e_min):
-            motivo("uefi", T("Manca il firmware UEFI per le VM (pacchetto ovmf)."))
+            motivo("define", T("Manca il firmware UEFI per le VM (pacchetto ovmf)."))
         else:
             motivo("define", T("libvirt non ha accettato la VM: {e}", e=errore or "?"))
     # niente virt-manager (es. Bucky Linux lite) o errore: salviamo tutto in una cartella
@@ -3608,6 +3626,202 @@ def importa_vm(cartella, avvisa, dove=None, ripresa=False):
     dove.append({"nome": nome, "esito": "salvata", "cartella": dest, "uri": "",
                  "motivo": perche["motivo"], "codice": perche["codice"]})
     return "salvata"
+
+
+FIRMWARE_CODICE = ("/usr/share/qemu/firmware/*.json", "/usr/share/OVMF/OVMF_CODE*.fd",
+                   "/usr/share/edk2/*/OVMF_CODE*.fd", "/usr/share/edk2-ovmf/*CODE*.fd",
+                   "/usr/share/AAVMF/AAVMF_CODE*.fd", "/usr/share/qemu/edk2-*-code.fd")
+FIRMWARE_VARS = ("/usr/share/OVMF/OVMF_VARS*.fd", "/usr/share/edk2/*/OVMF_VARS*.fd",
+                 "/usr/share/edk2/*/*VARS*.fd", "/usr/share/edk2-ovmf/*VARS*.fd",
+                 "/usr/share/AAVMF/AAVMF_VARS*.fd", "/usr/share/qemu/edk2-*-vars.fd")
+
+
+def efi_presente():
+    import glob
+    return any(glob.glob(p) for p in FIRMWARE_CODICE)
+
+
+def nvram_compatibile(p):
+    """La NVRAM ricevuta ha la grandezza di un modello UEFI di questo PC? (se non si sa: si')"""
+    import glob
+    misure = {os.path.getsize(f) for pat in FIRMWARE_VARS for f in glob.glob(pat) if os.path.isfile(f)}
+    try:
+        return not misure or os.path.getsize(p) in misure
+    except OSError:
+        return False
+
+
+def _vuole_efi(radice):
+    os_el = radice.find("os")
+    return os_el is not None and (os_el.get("firmware") == "efi"
+                                  or any(l.get("type") == "pflash" for l in os_el.findall("loader")))
+
+
+CARTELLE_VM = ("Macchine virtuali", "Virtual machines", "Machines virtuelles")
+EST_DISCO = (".qcow2", ".qcow", ".img", ".raw")
+
+
+def _dischi_in(c):
+    try:
+        nomi = sorted(os.listdir(c))
+    except OSError:
+        return []
+    return [x for x in nomi if x.lower().endswith(EST_DISCO)
+            and os.path.isfile(os.path.join(c, x)) and not os.path.islink(os.path.join(c, x))]
+
+
+def _dischi_usati():
+    """Dischi gia' usati da VM registrate (utente e, se si puo' leggere, sistema)."""
+    usati = set()
+    import xml.etree.ElementTree as ET
+    for u in ("session", "system"):
+        r = _virsh(u, "list", "--all", "--name", timeout=20)
+        if not r or r.returncode != 0:
+            continue
+        for nome in r.stdout.split("\n"):
+            nome = nome.strip()
+            if not nome:
+                continue
+            x = _virsh(u, "dumpxml", "--", nome, timeout=20)
+            try:
+                rad = ET.fromstring(x.stdout) if x and x.returncode == 0 else None
+            except ET.ParseError:
+                rad = None
+            for s in (rad.iter("source") if rad is not None else ()):
+                if s.get("file"):
+                    usati.add(os.path.realpath(s.get("file")))
+    return usati
+
+
+def cartelle_vm_da_recuperare():
+    """VM copiate da Teleport (anche da versioni vecchie) rimaste in «Macchine virtuali».
+    Solo cartelle fatte da Teleport (LEGGIMI, XML o NVRAM) con dischi che nessuna VM usa gia'."""
+    h, fuori = home(), []
+    usati = None
+    for nome in dict.fromkeys((T("Macchine virtuali"),) + CARTELLE_VM):
+        base = os.path.join(h, nome)
+        if not os.path.isdir(base) or os.path.islink(base):
+            continue
+        for c in sorted(os.listdir(base)):
+            p = os.path.join(base, c)
+            if not os.path.isdir(p) or os.path.islink(p) or not _dischi_in(p):
+                continue
+            try:
+                nomi = os.listdir(p)
+            except OSError:
+                continue
+            if not any(x in ("LEGGIMI.txt", ".teleport-vm.json") or x.lower().endswith((".xml", ".fd"))
+                       for x in nomi):
+                continue  # dischi messi li' dall'utente: non sono nostri
+            if usati is None:
+                usati = _dischi_usati()
+            if any(os.path.realpath(os.path.join(p, d)) in usati for d in _dischi_in(p)):
+                continue  # gia' importata a mano in Virtual Machine Manager: non spostiamo niente
+            fuori.append(p)
+    return fuori
+
+
+def _xml_minimo(nome, dischi, efi):
+    """Una VM semplice per un disco arrivato senza descrizione: dischi SATA (partono anche con
+    Windows senza driver virtio), rete, schermo, tablet; UEFI se c'era una NVRAM."""
+    import platform
+    import uuid as _uuid
+    import xml.etree.ElementTree as ET
+    d = ET.Element("domain", type="kvm" if os.path.exists("/dev/kvm") else "qemu")
+    ET.SubElement(d, "name").text = nome
+    ET.SubElement(d, "uuid").text = str(_uuid.uuid4())
+    ET.SubElement(d, "memory", unit="MiB").text = "4096"
+    ET.SubElement(d, "vcpu").text = "2"
+    os_el = ET.SubElement(d, "os")
+    if efi:
+        os_el.set("firmware", "efi")
+    arm = platform.machine() in ("aarch64", "arm64")
+    ET.SubElement(os_el, "type", arch="aarch64" if arm else "x86_64", machine="virt" if arm else "q35").text = "hvm"
+    f = ET.SubElement(d, "features")
+    ET.SubElement(f, "acpi")
+    if not arm:
+        ET.SubElement(f, "apic")
+    if os.path.exists("/dev/kvm"):
+        ET.SubElement(d, "cpu", mode="host-passthrough")
+    dev = ET.SubElement(d, "devices")
+    for i, p in enumerate(dischi):
+        k = ET.SubElement(dev, "disk", type="file", device="disk")
+        ET.SubElement(k, "driver", name="qemu", type="qcow2")
+        ET.SubElement(k, "source", file=p)
+        ET.SubElement(k, "target", dev="sd" + "abcdefghij"[i % 10], bus="sata")
+    i = ET.SubElement(dev, "interface", type="network")
+    ET.SubElement(i, "source", network="default")
+    ET.SubElement(i, "model", type="e1000e")
+    ET.SubElement(dev, "graphics", type="vnc")  # c'e' in ogni QEMU (spice non sempre)
+    v = ET.SubElement(dev, "video")
+    ET.SubElement(v, "model", type="virtio")
+    ET.SubElement(dev, "input", type="tablet", bus="usb")
+    return ET.tostring(d, encoding="unicode")
+
+
+def info_da_cartella(cartella):
+    """Ricostruisce vm.json di una VM rimasta in cartella: dall'XML che Teleport ci ha lasciato,
+    oppure (se manca) una VM semplice con i dischi trovati."""
+    import xml.etree.ElementTree as ET
+    nome = _nome_sicuro(os.path.basename(cartella.rstrip("/")))
+    dischi = _dischi_in(cartella)
+    if not dischi:
+        return None
+    fd = [x for x in sorted(os.listdir(cartella)) if x.lower().endswith(".fd")
+          and os.path.isfile(os.path.join(cartella, x)) and not os.path.islink(os.path.join(cartella, x))]
+    xml, usati, nv = "", [], None
+    for x in sorted(os.listdir(cartella)):
+        p = os.path.join(cartella, x)
+        if not x.lower().endswith(".xml") or os.path.islink(p) or not os.path.isfile(p) or os.path.getsize(p) > 1 << 20:
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                testo = f.read()
+            r = ET.fromstring(testo)
+        except (OSError, ValueError, ET.ParseError):
+            continue
+        if r.tag != "domain":
+            continue
+        for s in r.iter("source"):
+            b = os.path.basename(s.get("file") or "")
+            if b in dischi and b not in usati:
+                usati.append(b)
+        n = r.find("os/nvram")
+        if n is not None and os.path.basename((n.text or "").strip()) in fd:
+            nv = os.path.basename(n.text.strip())
+        if usati:
+            xml = testo
+            break
+    if xml:
+        r = ET.fromstring(xml)
+        info_dischi = [{"arc": b, "orig": s.get("file")} for s in r.iter("source")
+                       for b in [os.path.basename(s.get("file") or "")] if b in usati]
+    else:
+        percorsi = [os.path.join(cartella, b) for b in dischi]
+        xml = _xml_minimo(nome, percorsi, bool(fd))
+        info_dischi = [{"arc": b, "orig": p} for b, p in zip(dischi, percorsi)]
+        nv = fd[0] if len(fd) == 1 else None
+    info = {"uri": "session", "nome": nome, "xml": xml, "dischi": info_dischi}
+    if nv:
+        info["nvram"] = {"arc": nv}
+    if os.path.isfile(os.path.join(cartella, "tpm-stato.tar")):
+        info["tpm"] = True  # senza il suo TPM Windows chiede la chiave di BitLocker
+    return info
+
+
+def recupera_vm(cartella, avvisa, dove):
+    """Registra in Virtual Machine Manager una VM rimasta in «Macchine virtuali», senza rifare
+    il trasferimento (anche quelle copiate con versioni vecchie di Teleport)."""
+    j = os.path.join(cartella, ".teleport-vm.json")
+    if os.path.islink(j):
+        return "errore"
+    if not os.path.isfile(j):
+        info = info_da_cartella(cartella)
+        if not info:
+            return "errore"
+        with open(j, "w") as f:
+            json.dump(info, f)
+    return riprova_vm(cartella, avvisa, dove)
 
 
 def riprova_vm(cartella, avvisa, dove):

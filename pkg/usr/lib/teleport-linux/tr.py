@@ -445,6 +445,16 @@ D = {
         'Ajouter'),
     'Un disco della VM non è più nella cartella.': ('A disk of the VM is no longer in the folder.',
         "Un disque de la VM n'est plus dans le dossier."),
+    'Le aggiungo a Virtual Machine Manager senza rifare il trasferimento.': ('I add them to Virtual Machine Manager without repeating the transfer.',
+        'Je les ajoute à Virtual Machine Manager sans refaire le transfert.'),
+    '{n} macchine virtuali in «Macchine virtuali» non sono in Virtual Machine Manager': ('{n} virtual machines in “Virtual machines” are not in Virtual Machine Manager',
+        '{n} machines virtuelles dans « Machines virtuelles » ne sont pas dans Virtual Machine Manager'),
+    'Aggiunte a Virtual Machine Manager: {x}': ('Added to Virtual Machine Manager: {x}',
+        'Ajoutées à Virtual Machine Manager : {x}'),
+    'Non aggiunte: {x}': ('Not added: {x}',
+        'Non ajoutées : {x}'),
+    'Una macchina virtuale in «Macchine virtuali» non è in Virtual Machine Manager': ('A virtual machine in “Virtual machines” is not in Virtual Machine Manager',
+        'Une machine virtuelle dans « Machines virtuelles » n’est pas dans Virtual Machine Manager'),
 }
 
 

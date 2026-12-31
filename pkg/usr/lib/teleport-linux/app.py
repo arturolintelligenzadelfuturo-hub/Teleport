@@ -139,19 +139,128 @@ class PortaleAnimato(Gtk.DrawingArea):
     nuovo. Il portale e' il logo ufficiale: il vortice gira insieme ai file, il pinguino sta fermo."""
 
     NAVY = (0.043, 0.165, 0.333)
-    GIRO = 2.1  # secondi: un giro del vortice per ogni giro dei file
+    BLU, AZZURRO = (0.118, 0.435, 0.878), (0.133, 0.827, 0.933)
+    VIAGGIO = 2.8  # secondi per il viaggio di un'icona dal PC vecchio al nuovo
+    N_ICONE = 4
+    # mezzo giro nel vortice dura 0.4 del viaggio: il vortice gira alla stessa velocita' delle icone
+    GIRO = 0.8 * VIAGGIO
+    TIPI = ("documento", "foto", "musica", "video", "cartella")
+    ESTENSIONI = {
+        "foto": {"jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "svg", "raw",
+                 "cr2", "nef", "arw", "dng"},
+        "musica": {"mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "wma", "aiff"},
+        "video": {"mp4", "mkv", "avi", "mov", "webm", "m4v", "wmv", "mpg", "mpeg", "3gp"},
+    }
     _img = {}
+    # filmato di Giorgio (fotogrammi in un'unica striscia JPEG, senza audio): "intro" = una volta
+    # all'inizio e poi l'animazione in ciclo; "video" = solo il filmato, avanti e indietro; "" = niente
+    FILMATO = os.environ.get("TELEPORT_FILMATO", "intro")
+    FILM_FPS, FILM_N = 15, 76
+    SFUMA = 0.6  # secondi di dissolvenza tra filmato e animazione
 
     def __init__(self, **kw):
         super().__init__(content_height=150, content_width=360, halign=Gtk.Align.CENTER,
                          accessible_role=Gtk.AccessibleRole.IMG, **kw)
         self.t = 0.0
+        self.tipo = None  # tipo del file che si sta copiando (None: icone di tutti i tipi a turno)
+        self._tipi_icone = {}
+        self.t0 = None  # quando e' comparsa (il filmato riparte a ogni trasferimento)
+        self._film = None
         self.set_draw_func(self.disegna)
         self.add_tick_callback(self.tic)
+        self.connect("map", self._ricomincia)
+
+    def _ricomincia(self, *_):
+        self.t0 = None
+        self._film = None
+
+    def film(self):
+        """La striscia dei fotogrammi, caricata solo quando serve. False se manca."""
+        if self._film is None:
+            self._film = False
+            f = risorsa("intro-video.jpg") if self.FILMATO else None
+            if f:
+                try:
+                    from gi.repository import GdkPixbuf
+                    pb = GdkPixbuf.Pixbuf.new_from_file(f)
+                    if pb.get_height() % self.FILM_N == 0:
+                        self._film = pb
+                except Exception:  # noqa: BLE001 - senza filmato resta l'animazione
+                    self._film = False
+        return self._film
+
+    @staticmethod
+    def _maschera(w, h, alfa):
+        """Maschera con i bordi che sfumano a zero (12% ai lati, 8% sopra e sotto)."""
+        m = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+        c = cairo.Context(m)
+        g = cairo.LinearGradient(0, 0, w, 0)
+        for pos, a in ((0, 0), (0.12, alfa), (0.88, alfa), (1, 0)):
+            g.add_color_stop_rgba(pos, 0, 0, 0, a)
+        c.set_source(g)
+        c.paint()
+        v = cairo.LinearGradient(0, 0, 0, h)
+        for pos, a in ((0, 0), (0.08, 1), (0.92, 1), (1, 0)):
+            v.add_color_stop_rgba(pos, 0, 0, 0, a)
+        c.set_operator(cairo.OPERATOR_DEST_IN)
+        c.set_source(v)
+        c.paint()
+        return m
+
+    def disegna_film(self, cr, u, alfa):
+        """Fotogramma del filmato al tempo u (secondi), fuso con lo sfondo grigio (moltiplica)."""
+        pb = self.film()
+        if not pb:
+            return False
+        n = self.FILM_N
+        if self.FILMATO == "video":  # avanti e indietro: nessuno stacco quando ricomincia
+            k = int(u * self.FILM_FPS) % (2 * n - 2)
+            k = k if k < n else 2 * n - 2 - k
+        else:
+            k = min(n - 1, int(u * self.FILM_FPS))
+        fw, fh = pb.get_width(), pb.get_height() // n
+        if getattr(self, "_film_k", None) != k:  # solo il fotogramma che serve, una volta
+            self._film_k, self._film_pb = k, pb.new_subpixbuf(0, k * fh, fw, fh)
+        scala = 150 / fh
+        from gi.repository import Gdk
+        cr.save()
+        cr.translate(180 - fw * scala / 2, 0)
+        cr.scale(scala, scala)
+        cr.rectangle(0, 0, fw, fh)
+        cr.clip()
+        # sotto, il grigio della finestra: col «moltiplica» il bianco del filmato diventa quel grigio
+        cr.push_group()
+        cr.set_source_rgb(0xdd / 255, 0xe2 / 255, 0xe8 / 255)
+        cr.paint()
+        Gdk.cairo_set_source_pixbuf(cr, self._film_pb, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_GOOD)
+        cr.set_operator(cairo.OPERATOR_MULTIPLY)
+        cr.paint()
+        cr.pop_group_to_source()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        if getattr(self, "_masch1", None) is None or self._masch1.get_width() != fw:
+            self._masch1 = self._maschera(fw, fh, 1.0)
+        cr.push_group()
+        cr.mask_surface(self._masch1, 0, 0)  # bordi sfumati: niente riquadro
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(alfa)
+        cr.restore()
+        return True
+
+    def set_file(self, nome):
+        """Le icone che partono da adesso mostrano il tipo del file che si sta copiando."""
+        n = (nome or "").lower()
+        if n.startswith("vm/"):
+            self.tipo = "cartella"
+            return
+        est = n.rsplit(".", 1)[-1] if "." in n.rsplit("/", 1)[-1] else ""
+        self.tipo = next((k for k, v in self.ESTENSIONI.items() if est in v), "documento" if est else None)
 
     def tic(self, _w, clock):
         if Gtk.Settings.get_default().get_property("gtk-enable-animations"):
             self.t = clock.get_frame_time() / 1e6
+            if self.t0 is None:
+                self.t0 = self.t
             self.queue_draw()
         return True
 
@@ -193,8 +302,30 @@ class PortaleAnimato(Gtk.DrawingArea):
         cr.restore()
 
     def disegna(self, _a, cr, w, h):
-        import math
         cr.translate((w - 360) / 2, (h - 150) / 2)
+        if self.t0 is None:  # animazioni spente (o non ancora partita): niente filmato fermo
+            self.disegna_ciclo(cr)
+            return
+        u = self.t - self.t0
+        durata = self.FILM_N / self.FILM_FPS
+        if self.FILMATO == "video" and self.disegna_film(cr, u, 1.0):
+            return
+        if self.FILMATO == "intro" and u < durata and self.film():
+            a = max(0.0, min(1.0, (durata - u) / self.SFUMA))  # 1 fino alla dissolvenza finale
+            self.disegna_film(cr, u, a)
+            if a < 1:
+                cr.push_group()
+                self.disegna_ciclo(cr)
+                cr.pop_group_to_source()
+                cr.paint_with_alpha(1 - a)
+            return
+        if self._film:
+            self._film = False  # filmato finito: liberiamo la memoria
+            self._film_pb = self._film_k = None
+        self.disegna_ciclo(cr)
+
+    def disegna_ciclo(self, cr):
+        import math
         self.monitor(cr, 0, 36)
         self.monitor(cr, 268, 36)
         cx, cy, t = 180, 72, self.t
@@ -218,24 +349,123 @@ class PortaleAnimato(Gtk.DrawingArea):
         pinguino = self.immagine("pinguino-logo.png")
         if pinguino:
             self.disegna_a_meta(cr, pinguino, cx - 23.56, cy - 30.55)
-        # file che volano: arco dal vecchio al portale, poi dal portale al nuovo
-        colori = ((0.118, 0.435, 0.878), (0.133, 0.827, 0.933), self.NAVY)
-        for k in range(3):
-            p = (t / self.GIRO + k / 3) % 1
-            if p < 0.5:
-                q = p / 0.5
-                x0, x1, sc = 70, cx, 1 - 0.8 * q
-            else:
-                q = (p - 0.5) / 0.5
-                x0, x1, sc = cx, 290, 0.2 + 0.8 * q
-            x = x0 + (x1 - x0) * q
-            y = cy - 50 * math.sin(math.pi * q)
-            if 0.42 < p < 0.58:
-                continue  # dentro il portale
-            cr.set_source_rgb(*colori[k])
-            ww, hh = 14 * sc, 18 * sc
-            cr.rectangle(x - ww / 2, y - hh / 2, ww, hh)
-            cr.fill()
+        # icone dei file: escono dal PC vecchio, fanno mezzo giro nel vortice sopra il pinguino
+        # (lontane dal viso) e scendono nel PC nuovo
+        raggio = 49
+        for k in range(self.N_ICONE):
+            fase = t / self.VIAGGIO + k / self.N_ICONE
+            giro_n, p = int(fase), fase % 1
+            chiave = (k, giro_n)
+            if chiave not in self._tipi_icone:  # il tipo si sceglie alla partenza e non cambia in volo
+                self._tipi_icone[chiave] = self.tipo or self.TIPI[(giro_n * self.N_ICONE + k) % len(self.TIPI)]
+                for vecchia in [c for c in self._tipi_icone if c[0] == k and c[1] < giro_n - 1]:
+                    del self._tipi_icone[vecchia]
+            tipo = self._tipi_icone[chiave]
+            if p < 0.3:  # dal PC vecchio all'ingresso del vortice (a sinistra)
+                q = p / 0.3
+                x0, y0, x1, y1 = 46, 68, cx - raggio, cy
+                x = x0 + (x1 - x0) * q
+                y = y0 + (y1 - y0) * q - 26 * math.sin(math.pi * q)
+                sc, alfa = 0.6 + 0.4 * q, min(1, q / 0.25)
+            elif p < 0.7:  # mezzo giro in senso orario, passando sopra la testa
+                q = (p - 0.3) / 0.4
+                ang = math.pi + math.pi * q
+                x, y = cx + raggio * math.cos(ang), cy + raggio * math.sin(ang)
+                sc, alfa = 1.0, 1.0
+            else:  # dall'uscita del vortice (a destra) dentro il PC nuovo
+                q = (p - 0.7) / 0.3
+                x0, y0, x1, y1 = cx + raggio, cy, 314, 68
+                x = x0 + (x1 - x0) * q
+                y = y0 + (y1 - y0) * q - 26 * math.sin(math.pi * q)
+                sc, alfa = 1.0 - 0.4 * q, min(1, (1 - q) / 0.25)
+            self.icona(cr, tipo, x, y, sc, alfa, k)
+
+    def icona(self, cr, tipo, x, y, s, alfa, k):
+        """Icona riconoscibile del tipo di file, nei colori del logo, centrata in (x, y)."""
+        import math
+        colore = (self.BLU, self.NAVY, self.AZZURRO)[k % 3] if tipo == "documento" else {
+            "foto": self.AZZURRO, "musica": self.BLU, "video": self.NAVY, "cartella": self.BLU}[tipo]
+        cr.save()
+        cr.translate(x, y)
+        cr.scale(s, s)
+        cr.push_group()
+        bianco = (1, 1, 1)
+        if tipo == "cartella":
+            cr.move_to(-10, -6)
+            cr.line_to(-3, -6)
+            cr.line_to(-1, -3.5)
+            cr.line_to(10, -3.5)
+            cr.line_to(10, 8)
+            cr.line_to(-10, 8)
+            cr.close_path()
+            cr.set_source_rgb(*colore)
+            cr.fill_preserve()
+            cr.set_source_rgb(*bianco)
+            cr.set_line_width(1.2)
+            cr.stroke()
+            cr.move_to(-10, -1)
+            cr.line_to(10, -1)
+            cr.stroke()
+        elif tipo == "documento":
+            cr.move_to(-7.5, -9.5)
+            cr.line_to(2.5, -9.5)
+            cr.line_to(7.5, -4.5)
+            cr.line_to(7.5, 9.5)
+            cr.line_to(-7.5, 9.5)
+            cr.close_path()
+            cr.set_source_rgb(*colore)
+            cr.fill_preserve()
+            cr.set_source_rgb(*bianco)
+            cr.set_line_width(1.2)
+            cr.stroke()
+            for i in range(3):
+                cr.move_to(-4.5, -2.5 + 4 * i)
+                cr.line_to(4.5, -2.5 + 4 * i)
+            cr.stroke()
+        else:  # foto, musica, video: riquadro arrotondato con il simbolo bianco
+            r = 3
+            cr.new_sub_path()
+            cr.arc(-9 + r, -8 + r, r, math.pi, 1.5 * math.pi)
+            cr.arc(9 - r, -8 + r, r, 1.5 * math.pi, 2 * math.pi)
+            cr.arc(9 - r, 8 - r, r, 0, 0.5 * math.pi)
+            cr.arc(-9 + r, 8 - r, r, 0.5 * math.pi, math.pi)
+            cr.close_path()
+            cr.set_source_rgb(*colore)
+            cr.fill_preserve()
+            cr.set_source_rgb(*bianco)
+            cr.set_line_width(1.2)
+            cr.stroke()
+            if tipo == "foto":  # montagne e sole
+                cr.move_to(-7, 6)
+                cr.line_to(-2.5, -0.5)
+                cr.line_to(0.5, 3)
+                cr.line_to(3, 0.5)
+                cr.line_to(7, 6)
+                cr.close_path()
+                cr.fill()
+                cr.arc(4, -3.5, 1.8, 0, 2 * math.pi)
+                cr.fill()
+            elif tipo == "musica":  # nota
+                cr.set_line_width(1.6)
+                cr.move_to(1.5, 3.5)
+                cr.line_to(1.5, -5.5)
+                cr.line_to(5.5, -4)
+                cr.stroke()
+                cr.save()
+                cr.translate(-0.6, 3.8)
+                cr.scale(2.6, 2)
+                cr.arc(0, 0, 1, 0, 2 * math.pi)
+                cr.restore()
+                cr.fill()
+            else:  # video: tasto play
+                cr.move_to(-3, -4.5)
+                cr.line_to(4.5, 0)
+                cr.line_to(-3, 4.5)
+                cr.close_path()
+                cr.fill()
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(max(0.0, min(1.0, alfa)))
+        cr.restore()
 
 
 class Velocita:
@@ -808,7 +1038,88 @@ class Finestra(Adw.ApplicationWindow):
             label=T("Il trasferimento è cifrato e parte solo con il codice mostrato sul PC vecchio. Finito il trasloco, la connessione si chiude da sola."),
             wrap=True, justify=Gtk.Justification.CENTER, css_classes=["dim-label", "caption"],
             margin_top=12))
+        # VM gia' copiate (anche da versioni vecchie) rimaste in «Macchine virtuali»
+        self.grp_recupero = Adw.PreferencesGroup(visible=False, margin_top=6)
+        self.row_recupero = Adw.ActionRow(title="", subtitle=T(
+            "Le aggiungo a Virtual Machine Manager senza rifare il trasferimento."))
+        self.btn_recupero = Gtk.Button(label=T("Aggiungi"), valign=Gtk.Align.CENTER,
+                                       css_classes=["suggested-action"])
+        self._vm_aperta = None
+        self.btn_recupero.connect("clicked", self._clic_recupero)
+        self.row_recupero.add_suffix(self.btn_recupero)
+        self.grp_recupero.add(self.row_recupero)
+        box.append(self.grp_recupero)
+        threading.Thread(target=self.cerca_vm_da_recuperare, daemon=True).start()
         return self.pagina(box)
+
+    def cerca_vm_da_recuperare(self):
+        try:
+            c = engine.cartelle_vm_da_recuperare()
+        except OSError:
+            c = []
+        if c:
+            def mostra():
+                self.row_recupero.set_title(GLib.markup_escape_text(T(
+                    "Una macchina virtuale in «Macchine virtuali» non è in Virtual Machine Manager")
+                    if len(c) == 1 else T(
+                    "{n} macchine virtuali in «Macchine virtuali» non sono in Virtual Machine Manager",
+                    n=len(c))))
+                self.grp_recupero.set_visible(True)
+            ui(mostra)
+
+    def _clic_recupero(self, *_):
+        v = self._vm_aperta
+        if v:
+            self.apri_virt(v.get("uri", ""), str(v.get("nome", "")))
+        else:
+            self.recupera_vm()
+
+    def recupera_vm(self):
+        if getattr(self, "_recupero_attivo", False):
+            return
+        self._recupero_attivo = True
+        self.btn_recupero.set_sensitive(False)
+
+        def dici(t):
+            ui(self.row_recupero.set_subtitle, t)
+
+        def lavora():
+            fatte, no, primo = [], [], None
+            try:
+                manca = engine.pacchetti_vm()
+                if manca:
+                    dici(T("Installazione in corso… può volerci un po'."))
+                    engine.installa_app(manca, [], dici)
+                for c in engine.cartelle_vm_da_recuperare():
+                    d = []
+                    try:
+                        esito = engine.recupera_vm(c, dici, d)
+                    except OSError as e:
+                        engine.registro(f"recupero VM non riuscito: {type(e).__name__}")
+                        esito = "errore"
+                    nome = d[-1]["nome"] if d else os.path.basename(c)
+                    if esito == "definita":
+                        fatte.append(nome)
+                        primo = primo or d[-1]
+                    else:
+                        no.append(nome + (": " + d[-1]["motivo"] if d and d[-1].get("motivo") else ""))
+            finally:
+                def fine():
+                    self._recupero_attivo = False
+                    righe = []
+                    if fatte:
+                        righe.append(T("Aggiunte a Virtual Machine Manager: {x}", x=", ".join(fatte)))
+                    if no:
+                        righe.append(T("Non aggiunte: {x}", x="; ".join(no)))
+                    self.row_recupero.set_subtitle(GLib.markup_escape_text("\n".join(righe) or T("niente")))
+                    if primo:
+                        self.btn_recupero.set_label(T("Apri"))
+                        self.btn_recupero.set_tooltip_text(T("Apri in Virtual Machine Manager"))
+                        self._vm_aperta = primo
+                    self.btn_recupero.set_sensitive(True)
+                ui(fine)
+        threading.Thread(target=lavora, daemon=True).start()
+
 
     # ------------------------------------------------------------ PC vecchio
     def pagina_invio(self):
@@ -1561,7 +1872,8 @@ class Finestra(Adw.ApplicationWindow):
 
     def pagina_progresso(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, valign=Gtk.Align.CENTER)
-        box.append(Portale())
+        self.portale_ricevi = Portale()
+        box.append(self.portale_ricevi)
         self.lbl_prog = Gtk.Label(label=T("Teleport in corso…"), css_classes=["title-2"], wrap=True,
                                   justify=Gtk.Justification.CENTER)
         box.append(self.lbl_prog)
@@ -1634,6 +1946,8 @@ class Finestra(Adw.ApplicationWindow):
         metti_pct(self.bar, fatti, tot)
         self.lbl_prog.set_label(testo_fase(fatti, tot, nome))
         self.lbl_file.set_label(nome.rsplit("/", 1)[-1] if nome.startswith("vm/") else nome.split("/", 1)[-1])
+        if hasattr(self.portale_ricevi, "set_file"):
+            self.portale_ricevi.set_file(nome)
 
     # ------------------------------------------------------------ fine
     def pagina_finito(self):
@@ -1734,7 +2048,7 @@ class Finestra(Adw.ApplicationWindow):
         self.lbl_dopo.set_label(dopo)
         self.mostra("finito")
 
-    RIPROVABILI = ("manca",)  # VM mai toccate perche' mancava libvirt: si registrano dopo averlo installato
+    RIPROVABILI = ("manca", "uefi")  # VM mai toccate (mancava libvirt o ovmf): si registrano dopo averli installati
 
     def mostra_vm(self, vms):
         """Pagina finale: dove sono le VM. Quelle registrate si aprono in Virtual Machine Manager;
