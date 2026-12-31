@@ -74,7 +74,7 @@ def icona():
             with open(os.path.join(TMP, "teleport-linux.png"), "wb") as f:
                 f.write(dati)
             # suoni, banner e logo Arturo: se mancano, l'app va avanti senza
-            for nome in ("teleport-linux-logo.png", "inizio.ogg", "fine.ogg", "banner.jpg", "arturo-project.png"):
+            for nome in ("teleport-linux-logo.png", "inizio.ogg", "fine.ogg", "banner.jpg", "arturo-project.png", "pinguino-logo.png"):
                 try:
                     dati = z.read(nome)  # prima leggo: se manca, nessun file vuoto in TMP
                     with open(os.path.join(TMP, nome), "wb") as f:

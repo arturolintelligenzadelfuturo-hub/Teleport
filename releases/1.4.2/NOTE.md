@@ -1,4 +1,10 @@
-# Teleport Linux 1.4.1
+# Teleport Linux 1.4.2
+
+**IT** Il giocoliere dell'animazione ora è proprio il pinguino del logo ufficiale di Teleport Linux.
+**EN** The juggler in the transfer animation is now the penguin from the official Teleport Linux logo.
+**FR** Le jongleur de l'animation est maintenant le pingouin du logo officiel de Teleport Linux.
+
+## 1.4.1
 
 **IT** Icona nuova con fondo chiaro: si vede bene anche su sfondi scuri (GNOME). Nuova animazione durante il trasferimento: un pinguino fa il giocoliere con i file, li prende dal PC vecchio e li lancia nel PC nuovo. Prima versione che arriva con l'aggiornamento automatico.
 **EN** New icon with a light background, clearly visible on dark backgrounds too (GNOME). New transfer animation: a penguin juggles the files, taking them from the old PC and throwing them into the new one.

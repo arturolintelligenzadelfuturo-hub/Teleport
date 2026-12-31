@@ -14,8 +14,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
-try:  # per l'animazione del portale; senza, si vede il logo fermo
+try:  # per l'animazione del pinguino; senza, si vede il logo fermo
     gi.require_foreign("cairo")
+    import cairo
     CAIRO = True
 except ImportError:
     CAIRO = False
@@ -185,66 +186,52 @@ class PortaleAnimato(Gtk.DrawingArea):
             cr.line_to(x + w / 2 - 3 * s, y - h / 2 + (7 + 4 * i) * s)
         cr.stroke()
 
+    _sprite = None
+
+    @classmethod
+    def sprite(cls):
+        """Il pinguino del logo ufficiale (ritagliato, pancia bianca), caricato una volta sola."""
+        if cls._sprite is None:
+            cls._sprite = False
+            f = risorsa("pinguino-logo.png")
+            if f:
+                try:
+                    cls._sprite = cairo.ImageSurface.create_from_png(f)
+                except Exception:
+                    cls._sprite = False
+        return cls._sprite
+
     def pinguino(self, cr, cx, t, su_sx, su_dx):
+        """Il pinguino del logo, che dondola e alza le pinne per lanciare i file."""
         import math
-        nero, bianco, arancio = self.NAVY, (1, 1, 1), (0.98, 0.62, 0.11)
+        img = self.sprite()
         rimbalzo = 1.5 * math.sin(t * 6.2)
-        cy = 104 + rimbalzo
-        # piedi
-        cr.set_source_rgb(*arancio)
-        for dx in (-11, 11):
+        alto = 96.0  # altezza del pinguino in pixel
+        base = 146 + rimbalzo  # dove poggia
+        if not img:  # senza il disegno del logo non si mostrano pinne sospese nel vuoto
+            return
+        if img:
+            s = alto / img.get_height()
             cr.save()
-            cr.translate(cx + dx, 140)
-            cr.scale(10, 4.5)
-            cr.arc(0, 0, 1, 0, 2 * math.pi)
+            cr.translate(cx, base)
+            cr.rotate(0.035 * math.sin(t * 3.1))  # dondola un po'
+            cr.scale(s, s)
+            cr.set_source_surface(img, -img.get_width() / 2, -img.get_height())
+            cr.get_source().set_filter(cairo.FILTER_GOOD)
+            cr.paint()
             cr.restore()
-            cr.fill()
-        # corpo e pancia
-        cr.save()
-        cr.translate(cx, cy)
-        cr.scale(25, 34)
-        cr.arc(0, 0, 1, 0, 2 * math.pi)
-        cr.restore()
-        cr.set_source_rgb(*nero)
-        cr.fill()
-        cr.save()
-        cr.translate(cx, cy + 6)
-        cr.scale(16, 25)
-        cr.arc(0, 0, 1, 0, 2 * math.pi)
-        cr.restore()
-        cr.set_source_rgb(*bianco)
-        cr.fill()
-        # ali: tengono e lanciano i file (si alzano a ogni lancio)
+        # pinne, dello stesso blu scuro dei fianchi: si alzano a ogni lancio
         for lato, su in ((-1, su_sx), (1, su_dx)):
             cr.save()
-            cr.translate(cx + lato * 21, cy - 14)
-            cr.rotate(-lato * (0.25 + 1.05 * su))
-            cr.scale(6.5, 19)
-            cr.arc(0, 0.9, 1, 0, 2 * math.pi)
+            cr.translate(cx + lato * 27, base - 58)
+            cr.rotate(-lato * (0.55 + 0.75 * su))
+            cr.move_to(-5.5, 0)
+            cr.curve_to(-7, 12, -4, 22, 0, 27)
+            cr.curve_to(4, 22, 7, 12, 5.5, 0)
+            cr.close_path()
             cr.restore()
-            cr.set_source_rgb(*nero)
+            cr.set_source_rgb(*self.NAVY)
             cr.fill()
-        # testa
-        hy = cy - 40
-        cr.arc(cx, hy, 17, 0, 2 * math.pi)
-        cr.set_source_rgb(*nero)
-        cr.fill()
-        # occhi che seguono il file in alto
-        guarda = 1.6 * math.sin(t * 2.6)
-        for dx in (-6, 6):
-            cr.arc(cx + dx, hy - 2, 4.6, 0, 2 * math.pi)
-            cr.set_source_rgb(*bianco)
-            cr.fill()
-            cr.arc(cx + dx + guarda, hy - 3.5, 2.1, 0, 2 * math.pi)
-            cr.set_source_rgb(*nero)
-            cr.fill()
-        # becco
-        cr.move_to(cx - 5, hy + 5)
-        cr.line_to(cx + 5, hy + 5)
-        cr.line_to(cx, hy + 11)
-        cr.close_path()
-        cr.set_source_rgb(*arancio)
-        cr.fill()
 
     def disegna(self, _a, cr, w, h):
         import math
@@ -253,7 +240,7 @@ class PortaleAnimato(Gtk.DrawingArea):
         self.monitor(cr, 268, 52)
         cx, t = 180, self.t
         colori = (self.BLU, self.AZZURRO, self.NAVY)
-        mano_sx, mano_dx = (cx - 30, 92), (cx + 30, 92)
+        mano_sx, mano_dx = (cx - 47, 104), (cx + 47, 104)
         giro = 1.5  # secondi per un giro di giocoleria
         su_sx = su_dx = 0.0
         volano = []
@@ -262,7 +249,7 @@ class PortaleAnimato(Gtk.DrawingArea):
             if p < 0.7:  # in aria: dalla mano sinistra alla destra, sopra la testa
                 q = p / 0.7
                 x = mano_sx[0] + (mano_dx[0] - mano_sx[0]) * q
-                y = mano_sx[1] - 86 * math.sin(math.pi * q)
+                y = mano_sx[1] - 98 * math.sin(math.pi * q)
                 su_sx = max(su_sx, 1 - q / 0.15) if q < 0.15 else su_sx
             else:  # passa in basso dalla destra alla sinistra
                 q = (p - 0.7) / 0.3
