@@ -4,7 +4,7 @@
 
 **Dal vecchio PC al nuovo, senza fili.** Teleport Linux porta file, impostazioni, browser, reti Wi-Fi, chiavi e macchine virtuali da un vecchio PC Linux a un nuovo PC Linux, sulla rete di casa.
 
-**Scarica / Download / Télécharger 1.3.0:** [teleport-linux_1.3.0_all.deb](releases/1.3.0/teleport-linux_1.3.0_all.deb) · [teleport-linux.pyz](releases/1.3.0/teleport-linux.pyz) · [SHA256SUMS](releases/1.3.0/SHA256SUMS) · [note](releases/1.3.0/NOTE.md)
+**Scarica / Download / Télécharger 1.4.0:** [teleport-linux_1.4.0_all.deb](releases/1.4.0/teleport-linux_1.4.0_all.deb) · [teleport-linux.pyz](releases/1.4.0/teleport-linux.pyz) · [SHA256SUMS](releases/1.4.0/SHA256SUMS) · [note](releases/1.4.0/NOTE.md)
 
 <p align="center"><img src="docs/schermate.png" alt="Teleport Linux" width="820"></p>
 
@@ -23,7 +23,11 @@ Il PC vecchio non ha Teleport? Dal PC nuovo: «Il PC vecchio non ha Teleport?» 
 - Barra a quadretti che passa dal rosso al verde, con percentuale, GB, velocità e tempo che manca.
 - **Il PC non va in sospensione** (né lo schermo, né il Wi-Fi) finché la copia non finisce.
 - **Se la rete cade, riprende da sola** da dove era arrivata, anche a metà di un file grande.
-- Se i due PC hanno **versioni diverse**, quello più vecchio si aggiorna da solo dal più nuovo.
+- Se i due PC hanno **versioni diverse**, quello più vecchio si aggiorna da solo dal più nuovo, in tutti e due i versi (dalla 1.4.0).
+
+## Aggiornamenti automatici (novità 1.4.0)
+
+All'avvio Teleport controlla se su GitHub c'è una versione nuova. Se c'è, la scarica e ne controlla la **firma digitale** di Arturo Project Studio e il codice SHA-256; poi in alto compare «Installa e riavvia». Serve solo la password di amministratore, e non succede mai durante un trasferimento. Senza internet Teleport funziona come sempre.
 
 ## Cavo di rete diretto (novità 1.3.0)
 
@@ -39,13 +43,13 @@ Italiano e francese partono da soli quando il sistema è in quella lingua; per t
 - Dopo 3 codici sbagliati il PC vecchio chiude tutto.
 - Solo rete di casa (indirizzi privati); il firewall si apre solo per Teleport e si richiude alla fine.
 - I file arrivati vengono estratti in modo sicuro (niente percorsi fuori dalla home, niente file speciali).
-- Nessun dato va su Internet.
+- Nessun dato tuo va su Internet. All'avvio Teleport controlla solo se c'è una versione nuova su GitHub (si disattiva con `TELEPORT_NO_AGGIORNA=1`).
 
 ## Installazione
 
 | Sistema | Pacchetto |
 |---|---|
-| Debian, Ubuntu e derivate | `sudo apt install ./teleport-linux_1.3.0_all.deb` |
+| Debian, Ubuntu e derivate | `sudo apt install ./teleport-linux_1.4.0_all.deb` |
 | Qualunque Linux, senza installare | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch e altri | AppImage e Flatpak in preparazione |
 
@@ -71,7 +75,11 @@ Does the old PC not have Teleport? From the new PC: "Does the old PC not have Te
 - A segmented progress bar transitions from red to green, displaying the percentage, GB transferred, transfer speed, and estimated time remaining.
 - **Your PC will not go into suspend mode** (including the screen and Wi-Fi) until the transfer is complete.
 - **If the network connection drops, the transfer automatically resumes** from where it stopped, even in the middle of a large file.
-- If the two PCs have **different versions**, the older one automatically updates itself using the newer version.
+- If the two PCs have **different versions**, the older one automatically updates itself from the newer one, in both directions (since 1.4.0).
+
+## Automatic updates (new in 1.4.0)
+
+At startup Teleport checks GitHub for a new version. If there is one, it downloads it and checks Arturo Project Studio's **digital signature** and the SHA-256 code; then “Install and restart” appears at the top. It only needs the administrator password, and it never happens during a transfer. Without internet Teleport works as usual.
 
 ## Direct network cable (new in 1.3.0)
 
@@ -87,13 +95,13 @@ Italian and French start automatically when the system uses them; in any other l
 - After 3 incorrect codes, the old PC terminates the session.
 - Home network only (private IP addresses); the firewall opens only for Teleport and closes again when the transfer finishes.
 - Received files are extracted securely (no paths outside the home directory and no special files).
-- No data is sent to the Internet.
+- None of your data is sent to the Internet. At startup Teleport only checks GitHub for a new version (turn it off with `TELEPORT_NO_AGGIORNA=1`).
 
 ## Installation
 
 | **System** | **Package** |
 | --- | --- |
-| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.3.0_all.deb` |
+| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.4.0_all.deb` |
 | Any Linux distribution, no installation required | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch and others | AppImage and Flatpak in preparation |
 
@@ -118,7 +126,11 @@ Teleport n'est pas installé sur l'ancien PC ? Depuis le nouveau PC : « L'ancie
 - Une barre de progression segmentée passe du rouge au vert et affiche le pourcentage, les Go transférés, la vitesse et le temps restant estimé.
 - **Le PC ne passe pas en mode veille** (ni l'écran, ni le Wi-Fi) tant que la copie n'est pas terminée.
 - **Si la connexion réseau est interrompue, le transfert reprend automatiquement** là où il s'était arrêté, même au milieu d'un fichier volumineux.
-- Si les deux PC utilisent des **versions différentes**, le plus ancien se met automatiquement à jour à partir du plus récent.
+- Si les deux PC utilisent des **versions différentes**, le plus ancien se met automatiquement à jour à partir du plus récent, dans les deux sens (depuis la 1.4.0).
+
+## Mises à jour automatiques (nouveau dans la 1.4.0)
+
+Au démarrage, Teleport vérifie sur GitHub s'il existe une nouvelle version. Si oui, il la télécharge et contrôle la **signature numérique** d'Arturo Project Studio et le code SHA-256 ; puis « Installer et redémarrer » apparaît en haut. Il suffit du mot de passe administrateur, et cela n'arrive jamais pendant un transfert. Sans Internet, Teleport fonctionne comme d'habitude.
 
 ## Câble réseau direct (nouveau dans la 1.3.0)
 
@@ -134,13 +146,13 @@ L'italien et le français se lancent tout seuls quand le système est dans cette
 - Après 3 codes incorrects, l'ancien PC met fin à la session.
 - Réseau domestique uniquement (adresses IP privées) ; le pare-feu n'autorise l'accès que pour Teleport et referme cet accès à la fin du transfert.
 - Les fichiers reçus sont extraits de manière sécurisée (aucun chemin en dehors du répertoire personnel, aucun fichier spécial).
-- Aucune donnée n'est envoyée sur Internet.
+- Aucune de vos données n'est envoyée sur Internet. Au démarrage, Teleport vérifie seulement sur GitHub s'il existe une nouvelle version (désactivable avec `TELEPORT_NO_AGGIORNA=1`).
 
 ## Installation
 
 | **Système** | **Paquet** |
 | --- | --- |
-| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.3.0_all.deb` |
+| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.4.0_all.deb` |
 | Toute distribution Linux, sans installation | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch et autres | AppImage et Flatpak en préparation |
 

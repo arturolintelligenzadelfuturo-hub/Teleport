@@ -373,12 +373,19 @@ class Finestra(Adw.ApplicationWindow):
         info.connect("clicked", lambda *_: self.mostra_crediti())
         hb.pack_end(info)
         tv.add_top_bar(hb)
+        # aggiornamento da internet pronto: si installa solo con un clic, mai durante un trasferimento
+        self.aggiornamento = None
+        self.banner = Adw.Banner(revealed=False, button_label=T("Installa e riavvia"))
+        self.banner.connect("button-clicked", self.installa_aggiornamento)
+        tv.add_top_bar(self.banner)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         tv.set_content(self.stack)
         # la versione si vede sempre, in fondo alla finestra
         tv.add_bottom_bar(self.piede())
         self.toast.set_child(tv)
         self.set_content(self.toast)
+        if engine.aggiornamento_possibile():
+            GLib.timeout_add_seconds(5, self.cerca_aggiornamento)
         if engine.in_continua():
             # ripartito aggiornato: il cavo diretto preparato prima resta attivo (lettura veloce)
             ip = engine.cavo_ip()
@@ -442,6 +449,7 @@ class Finestra(Adw.ApplicationWindow):
 
     def mostra(self, nome):
         self.stack.set_visible_child_name(nome)
+        self.mostra_banner()
         self.indietro.set_visible(nome in ("invio", "cerca", "codice", "scelta", "singoli", "crediti"))
 
     def torna(self):
@@ -511,6 +519,64 @@ class Finestra(Adw.ApplicationWindow):
         self.mostra("crediti")
         # dove non c'e' la freccia (es. durante la copia) si torna col pulsante crediti
         self.indietro.set_visible(True)
+
+    # ------------------------------------------------------------ aggiornamento
+    def cerca_aggiornamento(self):
+        def lavora():
+            info = engine.cerca_aggiornamento()
+            if info:
+                ui(self.aggiornamento_pronto, info)
+        threading.Thread(target=lavora, daemon=True).start()
+        return False
+
+    def aggiornamento_pronto(self, info):
+        self.aggiornamento = info
+        self.banner.set_title(GLib.markup_escape_text(T("È pronta la nuova versione {v} di Teleport.", v=info["versione"])))
+        self.mostra_banner()
+
+    def trasferimento_in_corso(self):
+        return bool(self.biscotto or self.invio)
+
+    def mostra_banner(self):
+        ok = (self.aggiornamento is not None and not self.trasferimento_in_corso()
+              and not getattr(self, "_installo_app", False)
+              and self.stack.get_visible_child_name() in ("inizio", "finito", "errore", "crediti"))
+        self.banner.set_revealed(ok)
+
+    def installa_aggiornamento(self, *_):
+        info = self.aggiornamento
+        if not info or self.trasferimento_in_corso():
+            return
+        self.banner.set_button_label(None)
+        self.banner.set_title(T("Installo la versione {v}…", v=info["versione"]))
+
+        def lavora():
+            ok = engine.installa_aggiornamento(info)
+            ui(self.aggiornamento_finito, ok)
+        threading.Thread(target=lavora, daemon=True).start()
+
+    def aggiornamento_finito(self, ok):
+        if ok and self.trasferimento_in_corso():
+            # partito un Teleport mentre si installava: non lo interrompo
+            self.banner.set_title(T("Aggiornamento installato: riapri Teleport quando hai finito."))
+            self.aggiornamento = None
+            return
+        if not ok:
+            self.banner.set_button_label(T("Installa e riavvia"))
+            self.banner.set_title(GLib.markup_escape_text(
+                T("È pronta la nuova versione {v} di Teleport.", v=self.aggiornamento["versione"])))
+            self.avviso(T("Aggiornamento non installato. Riprova più tardi."))
+            return
+        import subprocess
+        # riapro Teleport aggiornato appena questa finestra si e' chiusa
+        try:
+            subprocess.Popen(["/bin/sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; '
+                              'exec /usr/bin/teleport-linux', "teleport-riapri", str(os.getpid())],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+        self.get_application().quit()
 
     # ------------------------------------------------------------ cavo diretto
     def riga_cavo(self, ruolo):
@@ -1099,10 +1165,16 @@ class Finestra(Adw.ApplicationWindow):
         r.su_aggiornamento = lambda v: ui(self.avviso, T(
             "Il PC vecchio ha una versione più vecchia di Teleport: lo aggiorno alla {v} "
             "e si ricollega da solo (meno di un minuto)…", v=v))
+        r.su_aggiornamento_mio = lambda v: ui(self.avviso, T(
+            "Il PC vecchio ha una versione più nuova di Teleport: aggiorno questo PC alla {v} "
+            "e mi ricollego da solo…", v=v))
 
         def lavora():
             try:
                 voci = r.collega()
+            except engine.RiavvioRicevente as e:
+                ui(self.riparti_ricevente, e.percorso, ip, porta, r.codice)
+                return
             except (engine.Errore, OSError, ValueError, KeyError) as e:
                 ui(self.avviso, str(e))
                 return
@@ -1111,6 +1183,28 @@ class Finestra(Adw.ApplicationWindow):
             self.ricezione = r
             ui(self.mostra_scelta, voci)
         threading.Thread(target=lavora, daemon=True).start()
+
+    def riparti_ricevente(self, percorso, ip, porta, codice):
+        """Riparto con il Teleport piu' nuovo ricevuto dal PC vecchio: indirizzo e codice
+        passano in un tubo (non sulla riga di comando) e mi ricollego da solo."""
+        import json
+        engine.registro(f"ricevo: riparto con {percorso}")
+        self.sveglio(False)
+        try:
+            r, w = os.pipe()
+            os.write(w, json.dumps({"ip": ip, "porta": int(porta), "codice": codice}).encode())
+            os.close(w)
+            os.set_inheritable(r, True)
+            argv = ["/usr/bin/python3", "-I", percorso, "--ricevi-continua", str(r)]
+            os.execv(argv[0], argv)
+        except OSError as e:
+            engine.registro(f"ricevo: riavvio non riuscito: {e}")
+            self.errore(T("Non riesco a far ripartire Teleport aggiornato: chiudilo e riaprilo sui due PC."))
+
+    def riprendi_ricezione(self, d):
+        """Dopo l'aggiornamento: torno da solo al PC vecchio con lo stesso codice."""
+        self.chiedi_codice(d["ip"], d["porta"], d["ip"])
+        self.ent_codice.set_text(d["codice"])  # alla sesta cifra si collega da solo
 
     def pagina_scelta(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
@@ -1662,20 +1756,28 @@ class Finestra(Adw.ApplicationWindow):
         app = self.app_da_installare
         self.btn_app.set_sensitive(False)
         self.row_app.set_subtitle(T("Installazione in corso… può volerci un po'."))
+        self._installo_app = True
+        self.mostra_banner()
 
         def lavora():
             ok = engine.installa_app(app["apt"], app["flatpak"],
                                      lambda s: ui(self.row_app.set_subtitle, s))
             ui(self.row_app.set_subtitle, T("App installate.") if ok else
                T("Alcune app non si sono installate: riprova da Software."))
+
+            def fine():
+                self._installo_app = False
+                self.mostra_banner()
+            ui(fine)
         threading.Thread(target=lavora, daemon=True).start()
 
 
 class App(Adw.Application):
-    def __init__(self, invia=False, icone=None):
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE if invia
+    def __init__(self, invia=False, icone=None, ricevi=None):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE if (invia or ricevi)
                          else Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.invia_subito = invia
+        self.ricevi = ricevi  # {"ip", "porta", "codice"}: ripartito aggiornato come PC nuovo
         self.icone = icone
 
     def do_startup(self):
@@ -1703,6 +1805,8 @@ class App(Adw.Application):
         w.present()
         if nuova and self.invia_subito:
             w.inizia_invio()
+        elif nuova and self.ricevi:
+            w.riprendi_ricezione(self.ricevi)
 
 
 if __name__ == "__main__":

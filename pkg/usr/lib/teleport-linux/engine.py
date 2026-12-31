@@ -41,7 +41,7 @@ VERSION = 3  # 2: codice con SPAKE2 e ripresa; 3: scelta dei singoli file
 # Versione del programma (uguale al pacchetto .deb). Dalla 1.0.12 i due PC se la dicono
 # dopo il codice: se il PC vecchio ha una versione piu' vecchia, prende quella nuova dal
 # PC nuovo e riparte da solo (stesso codice, stessa porta).
-VERSIONE_APP = "1.3.0"
+VERSIONE_APP = "1.4.0"
 MAX_AGGIORNAMENTO = 50 * 1024 * 1024
 SERVICE = "_teleport-linux._tcp"
 LIB = os.path.dirname(os.path.abspath(__file__))
@@ -104,6 +104,15 @@ class Errore(Exception):
 
 class Caduta(Errore):
     """La connessione si e' interrotta (Wi-Fi caduto, PC sospeso): si puo' riprendere."""
+
+
+class RiavvioRicevente(Errore):
+    """Il PC nuovo (questo) aveva una versione piu' vecchia: ha ricevuto quella del PC vecchio
+    e deve ripartire con lei, poi si ricollega da solo con lo stesso codice."""
+
+    def __init__(self, percorso, versione):
+        super().__init__(versione)
+        self.percorso, self.versione = percorso, versione
 
 
 class CodiceDiverso(Errore):
@@ -473,7 +482,7 @@ def cavo_giu(turno=None):
 def in_continua():
     """Ripartito dopo un aggiornamento (il cavo, se c'era, va tenuto)."""
     import sys
-    return bool(_CONTINUA) or "--continua" in sys.argv
+    return bool(_CONTINUA) or "--continua" in sys.argv or "--ricevi-continua" in sys.argv
 
 
 def ip_locale():
@@ -1144,6 +1153,118 @@ def versione(s):
     if not isinstance(s, str) or not re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", s):
         return None
     return tuple(int(x) for x in s.split("."))
+
+
+# ------------------------------------------------------------ aggiornamento da internet
+# Una volta all'avvio Teleport legge releases/ULTIMA.json dal repository pubblico (solo HTTPS,
+# nessun dato inviato), ne controlla la firma con la chiave pubblica installata, scarica il
+# .deb, ne controlla lo SHA-256 e lo prepara. Lo installa solo quando l'utente preme il
+# pulsante (serve la password di amministratore) e mai durante un trasferimento.
+URL_ULTIMA = "https://raw.githubusercontent.com/arturolintelligenzadelfuturo-hub/Teleport/main/releases/ULTIMA.json"
+URL_BASE = "https://raw.githubusercontent.com/arturolintelligenzadelfuturo-hub/Teleport/main/"
+CHIAVE_AGGIORNAMENTI = os.path.join(LIB, "chiave-aggiornamenti.pem")
+
+
+def _scarica_https(url, limite, dest=None):
+    import urllib.request
+    if not url.startswith("https://"):
+        raise Errore("solo https")
+    req = urllib.request.Request(url, headers={"User-Agent": f"teleport-linux/{VERSIONE_APP}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        if not r.geturl().startswith("https://"):
+            raise Errore("rediretto fuori da https")
+        if dest is None:
+            dati = r.read(limite + 1)
+            if len(dati) > limite:
+                raise Errore("troppo grande")
+            return dati
+        h, n = hashlib.sha256(), 0
+        with open(dest, "wb") as f:
+            while (blocco := r.read(1 << 16)):
+                n += len(blocco)
+                if n > limite:
+                    raise Errore("troppo grande")
+                h.update(blocco)
+                f.write(blocco)
+        return h.hexdigest()
+
+
+def firma_valida(dati_file, firma_file, chiave=None):
+    chiave = chiave or CHIAVE_AGGIORNAMENTI
+    if not os.path.isfile(chiave):
+        return False  # senza chiave nessun aggiornamento: la firma e' obbligatoria
+    r = run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", chiave, "-rawin",
+             "-in", dati_file, "-sigfile", firma_file], timeout=20)
+    return bool(r and r.returncode == 0)
+
+
+def aggiornamento_possibile():
+    """Solo il pacchetto installato si aggiorna da internet (non il Teleport portatile)."""
+    return (os.path.realpath(LIB) == "/usr/lib/teleport-linux" and not os.environ.get("TELEPORT_NO_AGGIORNA")
+            and os.path.isfile("/usr/lib/teleport-linux/aggiorna-teleport"))
+
+
+def cerca_aggiornamento():
+    """Se c'e' una versione piu' nuova, la scarica e la controlla. Restituisce
+    {"versione", "deb", "json", "firma", "note"} oppure None. Mai eccezioni: senza internet
+    Teleport va avanti come sempre."""
+    try:
+        cartella = os.path.join(os.path.expanduser("~"), ".cache", "teleport-linux", "aggiornamento")
+        os.makedirs(cartella, mode=0o700, exist_ok=True)
+        js, sig = os.path.join(cartella, "ULTIMA.json"), os.path.join(cartella, "ULTIMA.json.sig")
+        with open(js, "wb") as f:
+            f.write(_scarica_https(URL_ULTIMA, 64 * 1024))
+        try:
+            with open(sig, "wb") as f:
+                f.write(_scarica_https(URL_ULTIMA + ".sig", 4096))
+        except Exception:  # noqa: BLE001 - senza firma: va bene solo se non c'e' la chiave
+            open(sig, "wb").close()
+        ok = firma_valida(js, sig)
+        if not ok:
+            registro("aggiornamento: firma non valida, ignorato")
+            return None
+        with open(js) as f:
+            d = json.load(f)
+        v, deb, sha = d.get("versione"), d.get("deb", ""), d.get("sha256", "")
+        if versione(v) is None or not versione(VERSIONE_APP) or versione(v) <= versione(VERSIONE_APP):
+            return None
+        if deb != f"releases/{v}/teleport-linux_{v}_all.deb" \
+                or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            registro("aggiornamento: ULTIMA.json non valido")
+            return None
+        dest = os.path.join(cartella, os.path.basename(deb))
+        for vecchio in os.listdir(cartella):  # niente .deb vecchi lasciati in giro
+            if vecchio.endswith(".deb") and vecchio != os.path.basename(deb):
+                os.unlink(os.path.join(cartella, vecchio))
+
+        def sha_file(x):
+            h = hashlib.sha256()
+            with open(x, "rb") as fh:
+                while (b := fh.read(1 << 20)):
+                    h.update(b)
+            return h.hexdigest()
+        gia = os.path.isfile(dest) and sha_file(dest) == sha
+        if not gia and _scarica_https(URL_BASE + deb, 200 * 1024 * 1024, dest) != sha:
+            os.unlink(dest)
+            registro("aggiornamento: SHA-256 diverso, scartato")
+            return None
+        note = d.get("note") if isinstance(d.get("note"), dict) else {}
+        registro(f"aggiornamento: pronta la versione {v}")
+        return {"versione": v, "deb": dest, "json": js, "firma": sig,
+                "note": {k: _pulito(str(x), 300) for k, x in note.items() if k in ("it", "en", "fr")}}
+    except Exception as e:  # noqa: BLE001 - nessuna rete, GitHub giu', disco pieno: niente aggiornamento
+        registro(f"aggiornamento: non controllato ({type(e).__name__})")
+        return None
+
+
+def installa_aggiornamento(info):
+    r = run(["pkexec", "/usr/lib/teleport-linux/aggiorna-teleport", info["deb"], info["json"], info["firma"]],
+            timeout=900)
+    if r and r.returncode == 0:
+        registro(f"aggiornamento: installata la versione {info['versione']}")
+        return True
+    registro(f"aggiornamento: installazione non riuscita: {(r.stderr if r else '').strip()[-300:]}")
+    return False
 
 
 def mio_pyz():
@@ -2011,6 +2132,21 @@ class Invio:
                     return "fatto"
                 manda(f, {"t": "riavvio"})
                 return "aggiorna"
+            # al contrario: e' il PC nuovo ad avere la versione piu' vecchia (dalla 1.4.0 sa
+            # riceverla): gli mando la mia, lui riparte e si ricollega con lo stesso codice
+            if sua and sua < versione(VERSIONE_APP) and m.get("prendo") is True and not m.get("riprendi"):
+                self.avvisa("stato", T("Il PC nuovo ha Teleport {v}: gli mando la versione {w}…",
+                                       v=m["app"], w=VERSIONE_APP))
+                registro(f"invio: il PC nuovo ha la versione {m['app']}, gli mando la mia")
+                conn.settimeout(120)
+                try:
+                    manda(f, {"t": "aggiornati", "app": VERSIONE_APP})
+                    manda_aggiornamento(f)
+                    ricevi(f, limite=64 * 1024)  # «riavvio» o «errore»: in tutti e due i casi aspetto
+                except (Errore, OSError, ValueError) as e:
+                    registro(f"invio: aggiornamento del PC nuovo non riuscito: {e}")
+                self.avvisa("stato", T("In attesa del PC nuovo…"))
+                return "rete"
             if m.get("v", VERSION) != VERSION:
                 msg = T("Versione di Teleport diversa sui due PC: aggiorna il PC nuovo "
                         "(Software → Aggiornamenti) e riprova.")
@@ -2505,6 +2641,7 @@ class Ricezione:
         self.fatti, self.parziale, self.ricevuti, self.corrente = set(), None, 0, None
         self.aggiornato = False                     # gia' mandato un aggiornamento al PC vecchio
         self.su_aggiornamento = lambda versione: None  # per la finestra
+        self.su_aggiornamento_mio = lambda versione: None
         self.esclusi = []  # file e cartelle tolti a mano (scelta dei singoli file)
 
     def collega(self, riprendi=False):
@@ -2539,7 +2676,7 @@ class Ricezione:
             raise CodiceDiverso(T("Risposta inattesa dal PC vecchio."))
         manda(self.f, {"t": "auth", "spake": spake.esadecimale(), "conferma": conf_a,
                        "nome": nome_pc(), "riprendi": bool(riprendi),
-                       "v": VERSION, "app": VERSIONE_APP, "aggiorna": True})
+                       "v": VERSION, "app": VERSIONE_APP, "aggiorna": True, "prendo": True})
         r = ricevi(self.f, limite=64 * 1024)
         if r.get("t") != "ok":
             self.chiudi()
@@ -2552,6 +2689,8 @@ class Ricezione:
         m = ricevi(self.f, limite=64 * 1024 * 1024)
         if m.get("t") == "aggiornami":
             return self._aggiorna_vecchio(riprendi)
+        if m.get("t") == "aggiornati":
+            return self._aggiorna_me(m)
         if m.get("t") == "errore":
             self.chiudi()
             msg = "".join(c for c in str(m.get("msg", "")) if c.isprintable())[:300].strip()
@@ -2559,6 +2698,31 @@ class Ricezione:
         if m.get("t") != "inventario" or not isinstance(m.get("voci"), list):
             raise Caduta(T("Risposta inattesa dal PC vecchio."))
         return m["voci"]
+
+    def _aggiorna_me(self, m):
+        """Il PC vecchio ha una versione piu' nuova: la ricevo (canale gia' autenticato col
+        codice, stessi controlli del verso opposto) e riparto con lei."""
+        registro(f"ricevo: il PC vecchio ha la versione {m.get('app')}, mi aggiorno")
+        self.su_aggiornamento_mio(str(m.get("app")))
+        try:
+            self.conn.settimeout(120)
+            percorso = ricevi_aggiornamento(self.f, m.get("app"))
+        except Errore as e:
+            try:
+                manda(self.f, {"t": "errore", "msg": str(e)})
+            except (OSError, ValueError):
+                pass
+            self.chiudi()
+            raise
+        except (OSError, ValueError) as e:
+            self.chiudi()
+            raise Caduta(T("La connessione si e' chiusa.")) from e
+        try:
+            manda(self.f, {"t": "riavvio"})
+        except (OSError, ValueError):
+            pass
+        self.chiudi()
+        raise RiavvioRicevente(percorso, m.get("app"))
 
     def _aggiorna_vecchio(self, riprendi):
         """Il PC vecchio ha una versione piu' vecchia: gli mandiamo la nostra (il canale e'

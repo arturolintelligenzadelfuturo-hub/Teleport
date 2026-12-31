@@ -19,6 +19,14 @@
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/installa-pacchetti</annotate>
   </action>
+  <action id="org.arturo.teleport-linux.aggiorna">
+    <description>Install the Teleport update</description>
+    <message>Teleport needs your password to install its new version (checked and signed)</message>
+    <message xml:lang="it">Teleport chiede la password per installare la sua nuova versione (controllata e firmata)</message>
+    <message xml:lang="fr">Teleport demande le mot de passe pour installer sa nouvelle version (vérifiée et signée)</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/teleport-linux/aggiorna-teleport</annotate>
+  </action>
   <action id="org.arturo.teleport-linux.leggi-vm">
     <description>Read the virtual machines of this PC for Teleport</description>
     <message>Teleport needs your password to read the virtual machines of this PC (read only)</message>

@@ -19,6 +19,28 @@ from tr import T  # noqa: E402
 # ripartito dopo un aggiornamento? prendo subito porta e codice di prima
 CONTINUA = engine.tieni_continua()
 
+
+def prendi_ricevi():
+    """«--ricevi-continua N»: ripartito aggiornato come PC NUOVO. Dal tubo N leggo indirizzo,
+    porta e codice per ricollegarmi da solo (l'argomento resta, cosi' il cavo diretto resta)."""
+    a = sys.argv
+    if "--ricevi-continua" not in a:
+        return None
+    try:
+        fd = int(a[a.index("--ricevi-continua") + 1])
+        with os.fdopen(fd, "rb") as t:
+            import json
+            d = json.loads(t.read(4096))
+        ip, porta, codice = str(d["ip"]), int(d["porta"]), engine.normalizza_codice(str(d["codice"]))
+        if not (engine._rete_casa(ip) and 0 < porta < 65536 and engine.codice_valido(codice)):
+            return None
+        return {"ip": ip, "porta": porta, "codice": codice}
+    except (ValueError, OSError, KeyError, TypeError, IndexError):
+        return None
+
+
+RICEVI = prendi_ricevi()
+
 ARGS = sys.argv[1:]
 TMP = tempfile.mkdtemp(prefix="teleport-linux-")
 atexit.register(shutil.rmtree, TMP, True)
@@ -246,9 +268,12 @@ def main():
         ic = icona()
         if ic:
             app.RISORSE.append(ic)
-        a = app.App(invia=True, icone=ic)
+        a = app.App(invia=not RICEVI, icone=ic, ricevi=RICEVI)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (a.quit(), False)[1])
         return a.run([sys.argv[0]])
+    if RICEVI:
+        print(T("Teleport aggiornato: riaprilo dal menu delle app e scrivi di nuovo il codice."))
+        return 1
     if schermo() and gtk3():
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         from gi.repository import GLib, Gtk
@@ -266,6 +291,7 @@ def avvia():
         # la versione nuova non riesce a partire: niente porta o firewall lasciati aperti
         if CONTINUA and engine._CONTINUA:
             engine.chiudi_continua(engine._CONTINUA.pop())
+        engine.cavo_giu()
         raise
 
 

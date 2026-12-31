@@ -1,0 +1,47 @@
+#!/bin/sh
+# Teleport: installa l'aggiornamento di Teleport scaricato da internet.
+# Uso (via pkexec): aggiorna-teleport PACCHETTO.deb ULTIMA.json ULTIMA.json.sig
+# Controlla tutto qui, da root, su copie che l'utente non puo' piu' cambiare:
+#  - la firma di ULTIMA.json con la chiave pubblica installata (se c'e' la chiave, e' obbligatoria);
+#  - lo SHA-256 del pacchetto scritto in ULTIMA.json;
+#  - che sia proprio il pacchetto teleport-linux e piu' nuovo di quello installato.
+set -eu
+[ "$#" -eq 3 ] || { echo "uso: aggiorna-teleport DEB JSON FIRMA" >&2; exit 2; }
+LIB=/usr/lib/teleport-linux
+CHIAVE="$LIB/chiave-aggiornamenti.pem"
+D=$(mktemp -d /var/tmp/teleport-aggiorna.XXXXXX)
+trap 'rm -rf "$D"' EXIT
+# copia sicura: niente collegamenti simbolici, solo file normali, dimensione massima
+copia() {
+  /usr/bin/python3 -I -c 'import os,stat,sys
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+st=os.fstat(fd)
+if not stat.S_ISREG(st.st_mode) or st.st_size>int(sys.argv[3]): sys.exit(1)
+with os.fdopen(fd,"rb") as a, open(sys.argv[2],"wb") as b:
+    b.write(a.read(int(sys.argv[3])+1))' "$1" "$2" "$3" || { echo "file non valido: $1" >&2; exit 2; }
+}
+copia "$1" "$D/pacchetto.deb" 209715200
+copia "$2" "$D/ultima.json" 65536
+copia "$3" "$D/ultima.json.sig" 4096
+[ -f "$CHIAVE" ] || { echo "manca la chiave pubblica" >&2; exit 3; }
+openssl pkeyutl -verify -pubin -inkey "$CHIAVE" -rawin -in "$D/ultima.json" \
+  -sigfile "$D/ultima.json.sig" >/dev/null 2>&1 || { echo "firma non valida" >&2; exit 3; }
+campi=$(/usr/bin/python3 -I -c 'import json,re,sys
+d=json.load(open(sys.argv[1]))
+s,v=d.get("sha256",""),d.get("versione","")
+ok=re.fullmatch(r"[0-9a-f]{64}",s) and re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}",v)
+print(s+" "+v if ok else "")' "$D/ultima.json")
+[ -n "$campi" ] || { echo "ULTIMA.json non valido" >&2; exit 3; }
+atteso=${campi% *}
+firmata=${campi#* }
+vero=$(sha256sum "$D/pacchetto.deb" | cut -d' ' -f1)
+[ "$vero" = "$atteso" ] || { echo "SHA-256 diverso" >&2; exit 3; }
+[ "$(dpkg-deb -f "$D/pacchetto.deb" Package)" = "teleport-linux" ] || { echo "pacchetto sbagliato" >&2; exit 3; }
+nuova=$(dpkg-deb -f "$D/pacchetto.deb" Version)
+[ "$nuova" = "$firmata" ] || { echo "versione diversa da quella firmata" >&2; exit 3; }
+ora=$(dpkg-query -W -f='${Version}' teleport-linux 2>/dev/null || echo 0)
+dpkg --compare-versions "$nuova" gt "$ora" || { echo "non e' piu' nuovo ($nuova <= $ora)" >&2; exit 4; }
+chmod 755 "$D"
+chmod 644 "$D/pacchetto.deb"
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y -q --no-remove --no-install-recommends -- "$D/pacchetto.deb"

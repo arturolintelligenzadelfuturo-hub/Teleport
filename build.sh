@@ -17,7 +17,7 @@ chmod 644 "$L/teleport-linux-portatile.pyz"
 cp "$L/teleport-linux-portatile.pyz" dist/teleport-linux.pyz
 rm -rf "${S:?}"
 find pkg -name __pycache__ -prune -exec rm -rf {} +
-chmod 755 pkg/usr/bin/teleport-linux "$L"/porta-firewall "$L"/wifi-sveglio "$L"/installa-pacchetti "$L"/vm-sistema "$L"/installa-disco-vm
+chmod 755 pkg/usr/bin/teleport-linux "$L"/porta-firewall "$L"/wifi-sveglio "$L"/installa-pacchetti "$L"/vm-sistema "$L"/installa-disco-vm "$L"/aggiorna-teleport
 dpkg-deb --root-owner-group -Zxz --build pkg "dist/teleport-linux_${V}_all.deb" >/dev/null
 rm -f "$L/teleport-linux-portatile.pyz"
 cd dist && sha256sum "teleport-linux_${V}_all.deb" teleport-linux.pyz | tee SHA256SUMS
