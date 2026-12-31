@@ -25,7 +25,8 @@ import engine  # noqa: E402
 from tr import T  # noqa: E402
 
 APP_ID = "org.arturo.TeleportLinux"
-ICONA = "teleport-linux"
+ICONA = "teleport-linux"   # icona dell'app (con il fondo chiaro, si vede anche su sfondi scuri)
+LOGO = "teleport-linux-logo"  # logo senza fondo, dentro la finestra
 # Link per le donazioni (crediti). Vuoto: il pulsante PayPal non compare.
 PAYPAL_URL = "https://paypal.me/ArturoDelFuturo"
 YOUTUBE_URL = "https://www.youtube.com/@ArturoProjectStudio"
@@ -129,25 +130,19 @@ menubutton.marchio-menu > button:hover { background: #ccd3dc; }
 
 def Portale(**kw):  # noqa: N802 - si usa come un widget
     """Il portale animato se c'e' cairo per Python, altrimenti il logo fermo."""
-    return PortaleAnimato(**kw) if CAIRO else Gtk.Image(icon_name=ICONA, pixel_size=128, **kw)
+    return PortaleAnimato(**kw) if CAIRO else Gtk.Image(icon_name=LOGO, pixel_size=128, **kw)
 
 
 class PortaleAnimato(Gtk.DrawingArea):
-    """Animazione durante il Teleport: i file saltano dal PC vecchio nel portale (col logo al centro,
-    che pulsa) ed escono nel PC nuovo. Disegnata con cairo: niente file in piu'."""
+    """Animazione durante il Teleport: un pinguino fa il giocoliere con i file. Ne prende uno dal
+    PC vecchio, lo fa girare in aria con gli altri e lo lancia nel PC nuovo. Disegnata con cairo."""
+
+    BLU, AZZURRO, NAVY = (0.118, 0.435, 0.878), (0.133, 0.827, 0.933), (0.043, 0.165, 0.333)
 
     def __init__(self, **kw):
-        super().__init__(content_height=150, content_width=360, halign=Gtk.Align.CENTER,
+        super().__init__(content_height=160, content_width=360, halign=Gtk.Align.CENTER,
                          accessible_role=Gtk.AccessibleRole.IMG, **kw)
         self.t = 0.0
-        self.logo = None
-        f = risorsa("teleport-linux.png")
-        if f:
-            try:
-                from gi.repository import GdkPixbuf
-                self.logo = GdkPixbuf.Pixbuf.new_from_file_at_size(f, 64, 64)
-            except Exception:  # noqa: BLE001 - senza logo il portale resta vuoto
-                self.logo = None
         self.set_draw_func(self.disegna)
         self.add_tick_callback(self.tic)
 
@@ -157,69 +152,139 @@ class PortaleAnimato(Gtk.DrawingArea):
             self.queue_draw()
         return True
 
-    @staticmethod
-    def monitor(cr, x, y):
-        cr.set_source_rgb(0.043, 0.165, 0.333)  # navy del logo
+    @classmethod
+    def monitor(cls, cr, x, y):
+        cr.set_source_rgb(*cls.NAVY)
         cr.rectangle(x, y, 92, 64)
         cr.fill()
         cr.set_source_rgb(0.957, 0.965, 0.976)
         cr.rectangle(x + 4, y + 4, 84, 56)
         cr.fill()
-        cr.set_source_rgb(0.043, 0.165, 0.333)
+        cr.set_source_rgb(*cls.NAVY)
         cr.rectangle(x + 39, y + 64, 14, 12)
         cr.rectangle(x + 28, y + 75, 36, 4)
         cr.fill()
 
-    def disegna(self, _a, cr, w, h):
+    @staticmethod
+    def file(cr, x, y, colore, s=1.0):
+        """Un foglio con l'angolo piegato, centrato in (x, y)."""
+        w, h, a = 15 * s, 19 * s, 5 * s
+        cr.move_to(x - w / 2, y - h / 2)
+        cr.line_to(x + w / 2 - a, y - h / 2)
+        cr.line_to(x + w / 2, y - h / 2 + a)
+        cr.line_to(x + w / 2, y + h / 2)
+        cr.line_to(x - w / 2, y + h / 2)
+        cr.close_path()
+        cr.set_source_rgb(*colore)
+        cr.fill_preserve()
+        cr.set_source_rgb(1, 1, 1)
+        cr.set_line_width(1.2 * s)
+        cr.stroke()
+        for i in range(3):  # righe di testo
+            cr.move_to(x - w / 2 + 3 * s, y - h / 2 + (7 + 4 * i) * s)
+            cr.line_to(x + w / 2 - 3 * s, y - h / 2 + (7 + 4 * i) * s)
+        cr.stroke()
+
+    def pinguino(self, cr, cx, t, su_sx, su_dx):
         import math
-        cr.translate((w - 360) / 2, (h - 150) / 2)
-        self.monitor(cr, 0, 36)
-        self.monitor(cr, 268, 36)
-        cx, cy, t = 180, 68, self.t
-        # alone
-        for r, a in ((52, 0.10), (46, 0.16)):
-            cr.set_source_rgba(0.133, 0.827, 0.933, a)
-            cr.arc(cx, cy, r, 0, 2 * math.pi)
+        nero, bianco, arancio = self.NAVY, (1, 1, 1), (0.98, 0.62, 0.11)
+        rimbalzo = 1.5 * math.sin(t * 6.2)
+        cy = 104 + rimbalzo
+        # piedi
+        cr.set_source_rgb(*arancio)
+        for dx in (-11, 11):
+            cr.save()
+            cr.translate(cx + dx, 140)
+            cr.scale(10, 4.5)
+            cr.arc(0, 0, 1, 0, 2 * math.pi)
+            cr.restore()
             cr.fill()
-        # anello che gira: archi blu e azzurri
-        cr.set_line_width(7)
-        for i in range(6):
-            a0 = t * 4 + i * math.pi / 3
-            cr.set_source_rgb(*((0.118, 0.435, 0.878) if i % 2 else (0.133, 0.827, 0.933)))
-            cr.arc(cx, cy, 40, a0, a0 + math.pi / 4)
-            cr.stroke()
-        # logo al centro che pulsa
-        s = 1 + 0.07 * math.sin(t * 5)
+        # corpo e pancia
         cr.save()
         cr.translate(cx, cy)
-        cr.scale(s, s)
-        cr.arc(0, 0, 32, 0, 2 * math.pi)
-        cr.set_source_rgb(1, 1, 1)
-        cr.fill_preserve()
-        cr.clip()
-        if self.logo:
-            from gi.repository import Gdk
-            Gdk.cairo_set_source_pixbuf(cr, self.logo, -32, -32)
-            cr.paint()
+        cr.scale(25, 34)
+        cr.arc(0, 0, 1, 0, 2 * math.pi)
         cr.restore()
-        # file che volano: arco dal vecchio al portale, poi dal portale al nuovo
-        colori = ((0.118, 0.435, 0.878), (0.133, 0.827, 0.933), (0.043, 0.165, 0.333))
-        for k in range(3):
-            p = (t / 2.1 + k / 3) % 1
-            if p < 0.5:
-                q = p / 0.5
-                x0, x1, sc = 70, cx, 1 - 0.8 * q
-            else:
-                q = (p - 0.5) / 0.5
-                x0, x1, sc = cx, 290, 0.2 + 0.8 * q
-            x = x0 + (x1 - x0) * q
-            y = cy - 45 * math.sin(math.pi * q)
-            if 0.42 < p < 0.58:
-                continue  # dentro il portale
-            cr.set_source_rgb(*colori[k])
-            ww, hh = 14 * sc, 18 * sc
-            cr.rectangle(x - ww / 2, y - hh / 2, ww, hh)
+        cr.set_source_rgb(*nero)
+        cr.fill()
+        cr.save()
+        cr.translate(cx, cy + 6)
+        cr.scale(16, 25)
+        cr.arc(0, 0, 1, 0, 2 * math.pi)
+        cr.restore()
+        cr.set_source_rgb(*bianco)
+        cr.fill()
+        # ali: tengono e lanciano i file (si alzano a ogni lancio)
+        for lato, su in ((-1, su_sx), (1, su_dx)):
+            cr.save()
+            cr.translate(cx + lato * 21, cy - 14)
+            cr.rotate(-lato * (0.25 + 1.05 * su))
+            cr.scale(6.5, 19)
+            cr.arc(0, 0.9, 1, 0, 2 * math.pi)
+            cr.restore()
+            cr.set_source_rgb(*nero)
             cr.fill()
+        # testa
+        hy = cy - 40
+        cr.arc(cx, hy, 17, 0, 2 * math.pi)
+        cr.set_source_rgb(*nero)
+        cr.fill()
+        # occhi che seguono il file in alto
+        guarda = 1.6 * math.sin(t * 2.6)
+        for dx in (-6, 6):
+            cr.arc(cx + dx, hy - 2, 4.6, 0, 2 * math.pi)
+            cr.set_source_rgb(*bianco)
+            cr.fill()
+            cr.arc(cx + dx + guarda, hy - 3.5, 2.1, 0, 2 * math.pi)
+            cr.set_source_rgb(*nero)
+            cr.fill()
+        # becco
+        cr.move_to(cx - 5, hy + 5)
+        cr.line_to(cx + 5, hy + 5)
+        cr.line_to(cx, hy + 11)
+        cr.close_path()
+        cr.set_source_rgb(*arancio)
+        cr.fill()
+
+    def disegna(self, _a, cr, w, h):
+        import math
+        cr.translate((w - 360) / 2, (h - 160) / 2)
+        self.monitor(cr, 0, 52)
+        self.monitor(cr, 268, 52)
+        cx, t = 180, self.t
+        colori = (self.BLU, self.AZZURRO, self.NAVY)
+        mano_sx, mano_dx = (cx - 30, 92), (cx + 30, 92)
+        giro = 1.5  # secondi per un giro di giocoleria
+        su_sx = su_dx = 0.0
+        volano = []
+        for k in range(3):
+            p = (t / giro + k / 3) % 1
+            if p < 0.7:  # in aria: dalla mano sinistra alla destra, sopra la testa
+                q = p / 0.7
+                x = mano_sx[0] + (mano_dx[0] - mano_sx[0]) * q
+                y = mano_sx[1] - 86 * math.sin(math.pi * q)
+                su_sx = max(su_sx, 1 - q / 0.15) if q < 0.15 else su_sx
+            else:  # passa in basso dalla destra alla sinistra
+                q = (p - 0.7) / 0.3
+                x = mano_dx[0] - (mano_dx[0] - mano_sx[0]) * q
+                y = mano_dx[1] + 6 * math.sin(math.pi * q)
+                su_dx = max(su_dx, 1 - q / 0.3) if q < 0.3 else su_dx
+            volano.append((x, y, colori[k], 0.0 if p >= 0.7 else math.sin(t * 7 + k)))
+        # un file arriva dal PC vecchio e uno parte verso il PC nuovo (il trasferimento avanza)
+        p = (t / 2.4) % 1
+        x_in = 70 + (mano_sx[0] - 70) * p
+        y_in = 80 - 40 * math.sin(math.pi * p) + (mano_sx[1] - 80) * p
+        x_out = mano_dx[0] + (290 - mano_dx[0]) * p
+        y_out = mano_dx[1] - 40 * math.sin(math.pi * p) + (80 - mano_dx[1]) * p
+        self.pinguino(cr, cx, t, su_sx, su_dx)
+        for x, y, c, giri in volano:
+            cr.save()
+            cr.translate(x, y)
+            cr.rotate(0.35 * giri)
+            self.file(cr, 0, 0, c)
+            cr.restore()
+        self.file(cr, x_in, y_in, self.AZZURRO, 0.85)
+        self.file(cr, x_out, y_out, self.BLU, 0.85)
 
 
 class Velocita:
@@ -465,7 +530,7 @@ class Finestra(Adw.ApplicationWindow):
     # ------------------------------------------------------------ crediti
     def pagina_crediti(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.append(Gtk.Image(icon_name=ICONA, pixel_size=160))
+        box.append(Gtk.Image(icon_name=LOGO, pixel_size=160))
         box.append(Gtk.Label(label="Teleport Linux", css_classes=["titolone"]))
         box.append(Gtk.Label(label=T("Versione {v}", v=engine.VERSIONE_APP), css_classes=["heading"]))
         box.append(Gtk.Label(label=T("Porta file, app e impostazioni dal vecchio PC al nuovo, senza fili."),
@@ -764,7 +829,7 @@ class Finestra(Adw.ApplicationWindow):
     # ------------------------------------------------------------ inizio
     def pagina_inizio(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        logo = Gtk.Image(icon_name="teleport-linux", pixel_size=128)
+        logo = Gtk.Image(icon_name=LOGO, pixel_size=128)
         box.append(logo)
         t = Gtk.Label(label="Teleport Linux", css_classes=["titolone"])
         box.append(t)
@@ -797,7 +862,7 @@ class Finestra(Adw.ApplicationWindow):
     # ------------------------------------------------------------ PC vecchio
     def pagina_invio(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        self.img_invio = Gtk.Image(icon_name="teleport-linux", pixel_size=96)
+        self.img_invio = Gtk.Image(icon_name=LOGO, pixel_size=96)
         box.append(self.img_invio)
         self.portale_invio = Portale(visible=False)
         box.append(self.portale_invio)
@@ -1622,7 +1687,7 @@ class Finestra(Adw.ApplicationWindow):
     # ------------------------------------------------------------ fine
     def pagina_finito(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        box.append(Gtk.Image(icon_name="teleport-linux", pixel_size=128))
+        box.append(Gtk.Image(icon_name=LOGO, pixel_size=128))
         self.lbl_finito = Gtk.Label(css_classes=["title-3"], wrap=True,
                                     justify=Gtk.Justification.CENTER)
         box.append(self.lbl_finito)
@@ -1654,7 +1719,7 @@ class Finestra(Adw.ApplicationWindow):
         """Logo, versione e link (YouTube, PayPal) in fondo alla pagina finale."""
         r = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, css_classes=["crediti"], margin_top=12)
         su = Gtk.Box(spacing=14)
-        su.append(Gtk.Image(icon_name=ICONA, pixel_size=56))
+        su.append(Gtk.Image(icon_name=LOGO, pixel_size=56))
         t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
         t.append(Gtk.Label(label=f"Teleport Linux {engine.VERSIONE_APP} · Arturo Project Studio", xalign=0,
                            css_classes=["heading"], wrap=True))
