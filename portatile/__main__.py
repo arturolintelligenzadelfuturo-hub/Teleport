@@ -163,7 +163,7 @@ def finestra_gtk3():
         GLib.idle_add(lambda: codice.set_markup(
             f"<span size='xx-large' weight='heavy' font_family='monospace'>{i.codice[:3]} {i.codice[3:]}</span>") and False)
         GLib.idle_add(lambda: nome.set_text(T("Questo PC si chiama «{nome}» · indirizzo {ind}",
-                                              nome=engine.nome_pc(), ind=f"{engine.ip_locale()}:{i.porta}")) and False)
+                                              nome=engine.nome_pc(), ind=f"{engine.ip_invio()}:{i.porta}")) and False)
         GLib.idle_add(evento, "stato", T("In attesa del PC nuovo…"))
         i.avvia()
 
@@ -218,7 +218,7 @@ def terminale():
     print("  " + T("Sul PC nuovo apri Teleport, scegli\n«Questo è il PC NUOVO» e scrivi questo codice:").replace("\n", "\n  "))
     print(f"\n      {inv.codice[:3]} {inv.codice[3:]}\n")
     print("  " + T("Questo PC si chiama «{nome}» · indirizzo {ind}", nome=engine.nome_pc(),
-                   ind=f"{engine.ip_locale()}:{inv.porta}") + "\n")
+                   ind=f"{engine.ip_invio()}:{inv.porta}") + "\n")
     try:
         inv.avvia()
         while not fine.wait(1):

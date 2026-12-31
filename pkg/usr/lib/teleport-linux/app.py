@@ -359,6 +359,8 @@ class Finestra(Adw.ApplicationWindow):
         self.app_da_installare = None
         self.biscotto = 0          # blocco della sospensione durante il Teleport
         self.velocita = (None, "")  # stima della velocita' della rete, per il tempo previsto
+        self.cavi = []             # interruttori «cavo diretto» (pagina PC vecchio e PC nuovo)
+        self._cavo_fermo = threading.Event()
 
         self.toast = Adw.ToastOverlay()
         tv = Adw.ToolbarView()
@@ -377,6 +379,14 @@ class Finestra(Adw.ApplicationWindow):
         tv.add_bottom_bar(self.piede())
         self.toast.set_child(tv)
         self.set_content(self.toast)
+        if engine.in_continua():
+            # ripartito aggiornato: il cavo diretto preparato prima resta attivo (lettura veloce)
+            ip = engine.cavo_ip()
+            if ip:
+                GLib.idle_add(lambda: (self.cavo_mostra(ip), False)[1])
+        else:
+            t = engine.cavo_richiesta()  # profilo rimasto da una chiusura forzata
+            threading.Thread(target=engine.cavo_giu, args=(t,)).start()
 
         self.stack.add_named(self.pagina_inizio(), "inizio")
         self.stack.add_named(self.pagina_invio(), "invio")
@@ -502,6 +512,88 @@ class Finestra(Adw.ApplicationWindow):
         # dove non c'e' la freccia (es. durante la copia) si torna col pulsante crediti
         self.indietro.set_visible(True)
 
+    # ------------------------------------------------------------ cavo diretto
+    def riga_cavo(self, ruolo):
+        """Interruttore «cavo diretto»: i due PC collegati con un cavo di rete, senza router."""
+        r = Gtk.Box(spacing=12, css_classes=["card"])
+        t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, margin_top=10,
+                    margin_bottom=10, margin_start=14)
+        t.append(Gtk.Label(label=T("Cavo di rete diretto"), xalign=0, css_classes=["heading"]))
+        sotto = Gtk.Label(label=T("Più veloce: collega i due PC con un cavo di rete, senza router. "
+                                  "Attivalo su tutti e due i PC."), xalign=0, wrap=True,
+                          css_classes=["dim-label", "caption"])
+        t.append(sotto)
+        r.append(t)
+        sw = Gtk.Switch(valign=Gtk.Align.CENTER, margin_end=14)
+        sw.update_property([Gtk.AccessibleProperty.LABEL], [T("Cavo di rete diretto")])
+        sw._ruolo, sw._sotto, sw._blocca = ruolo, sotto, False
+        sw.connect("notify::active", self.cavo_cambiato)
+        r.append(sw)
+        self.cavi.append(sw)
+        return r
+
+    def _cavo_imposta(self, attivo, testo=None):
+        for sw in self.cavi:
+            sw._blocca = True
+            sw.set_active(attivo)
+            sw._blocca = False
+            sw.set_sensitive(True)
+            sw._sotto.set_label(testo or T("Più veloce: collega i due PC con un cavo di rete, senza router. "
+                                           "Attivalo su tutti e due i PC."))
+
+    def cavo_cambiato(self, sw, _p):
+        if sw._blocca:
+            return
+        turno = engine.cavo_richiesta()  # le operazioni di prima non toccano piu' niente
+        if not sw.get_active():
+            self._cavo_imposta(False)
+            threading.Thread(target=engine.cavo_giu, args=(turno,)).start()
+            return
+        self._cavo_imposta(True, T("Preparo il collegamento via cavo…"))
+        ruolo = sw._ruolo
+
+        def stato(t):
+            ui(lambda: turno == engine._cavo["gen"] and [x._sotto.set_label(t) for x in self.cavi])
+
+        def lavora():
+            try:
+                ip = engine.cavo_su(ruolo, turno, stato)
+            except engine.Annullato:
+                return
+            except engine.Errore as e:
+                ui(lambda: turno == engine._cavo["gen"] and self._cavo_errore(str(e)))
+                return
+            ui(lambda: turno == engine._cavo["gen"] and self.cavo_mostra(ip))
+        threading.Thread(target=lavora, daemon=True).start()
+
+    def _cavo_errore(self, testo):
+        self._cavo_imposta(False)
+        self.avviso(testo)
+
+    def cavo_mostra(self, ip):
+        self._cavo_imposta(True, T("Collegato via cavo: questo PC è {ip}.", ip=ip))
+        if self.invio:  # PC vecchio: l'indirizzo da scrivere a mano ora e' quello del cavo
+            self.lbl_man.set_label(f"{ip}:{self.invio.porta}")
+            self.lbl_nome.set_label(T("Questo PC si chiama «{nome}» · indirizzo {ind}",
+                                      nome=engine.nome_pc(), ind=f"{ip}:{self.invio.porta}"))
+        if self.stack.get_visible_child_name() in ("cerca", "codice") and not self.ricezione:
+            # PC nuovo: cerco di nuovo, cosi' prendo l'indirizzo del cavo e non quello del Wi-Fi
+            self.trovati = []
+            self._scelto_da_solo = False
+            self.mostra("cerca")
+            self.cerca()
+
+    def cavo_in_uso(self):
+        return any(sw.get_active() for sw in self.cavi)
+
+    def cavo_chiudi(self):
+        """Fine del Teleport (o chiusura): la rete torna com'era."""
+        turno = engine.cavo_richiesta()
+        if self.cavo_in_uso():
+            self._cavo_imposta(False)
+        # non daemon: finisce anche se la finestra si chiude
+        threading.Thread(target=engine.cavo_giu, args=(turno,)).start()
+
     def avviso(self, testo):
         self.toast.add_toast(Adw.Toast(title=GLib.markup_escape_text(str(testo)), timeout=6))
 
@@ -551,6 +643,7 @@ class Finestra(Adw.ApplicationWindow):
     def errore(self, testo):
         """Errore che ferma il Teleport: pagina chiara, non un messaggio che sparisce."""
         self.sveglio(False)
+        self.cavo_chiudi()
         engine.registro(f"errore mostrato: {testo}")
         if self.invio:
             self.invio.chiudi()
@@ -579,6 +672,7 @@ class Finestra(Adw.ApplicationWindow):
 
     def vai_inizio(self):
         self.sveglio(False)
+        self.cavo_chiudi()
         self.ferma_distributore()
         if self.get_application().invia_subito:
             self.btn_nuovo.set_visible(False)  # Teleport portatile: fa solo da PC vecchio
@@ -593,6 +687,7 @@ class Finestra(Adw.ApplicationWindow):
 
     def chiudendo(self, *_):
         self.sveglio(False)
+        self.cavo_chiudi()
         if self.ricezione:
             self.ricezione.stop.set()
         if self.invio:
@@ -655,6 +750,7 @@ class Finestra(Adw.ApplicationWindow):
         self.lbl_man = Gtk.Label(css_classes=["indirizzo"], selectable=True, margin_bottom=12)
         self.box_man.append(self.lbl_man)
         box.append(self.box_man)
+        box.append(self.riga_cavo("vecchio"))
         self.spin_invio = Adw.Spinner() if hasattr(Adw, "Spinner") else Gtk.Spinner(spinning=True)
         box.append(self.spin_invio)
         self.lbl_stato_invio = Gtk.Label(label=T("In attesa del PC nuovo…"), wrap=True,
@@ -692,7 +788,7 @@ class Finestra(Adw.ApplicationWindow):
             self.invio = inv
             ui(self.lbl_codice.set_label, inv.codice[:3] + " " + inv.codice[3:])
             testo = T("Questo PC si chiama «{nome}» · indirizzo {ind}",
-                      nome=engine.nome_pc(), ind=f"{engine.ip_locale()}:{inv.porta}")
+                      nome=engine.nome_pc(), ind=f"{engine.ip_invio()}:{inv.porta}")
             rete = engine.descrivi_rete()
             if rete:
                 testo += "\n" + T("Rete: {rete}. Il PC nuovo deve essere sulla stessa rete.", rete=rete)
@@ -732,6 +828,7 @@ class Finestra(Adw.ApplicationWindow):
             self.lbl_stato_invio.set_label(testo_fase(fatti, tot, nome) + "\n" + T("Non spegnere i PC."))
         elif evento == "fatto":
             self.sveglio(False)
+            self.cavo_chiudi()
             suona("fine.ogg")
             self.invio = None
             self.lbl_finito.set_label(T("Fatto! Tutto è arrivato sul PC nuovo.\nSu questo PC la connessione è chiusa."))
@@ -767,6 +864,7 @@ class Finestra(Adw.ApplicationWindow):
         man.append(bm)
         esp.set_child(man)
         box.append(esp)
+        box.append(self.riga_cavo("nuovo"))
 
         aiuto = Gtk.Expander(label=T("Il PC vecchio non ha Teleport? Nessun problema"))
         ab = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=8)
@@ -886,6 +984,7 @@ class Finestra(Adw.ApplicationWindow):
                 subtitle=T("Controlla che il PC vecchio mostri il codice e sia sulla stessa rete.")))
             return
         if len(trovati) == 1 and not getattr(self, "_scelto_da_solo", False) \
+                and not (self.cavo_in_uso() and not engine._nel_cavo(trovati[0]["ip"])) \
                 and self.stack.get_visible_child_name() == "cerca":
             # un solo PC vecchio in rete: niente clic, si passa subito al codice
             self._scelto_da_solo = True
@@ -1494,6 +1593,7 @@ class Finestra(Adw.ApplicationWindow):
 
     def concluso(self, fatto, app, backup, saltati, vms=()):
         self.sveglio(False)
+        self.cavo_chiudi()
         suona("fine.ogg")
         self.mostra_vm(vms)
         testo = T("Teleport completato!\nArrivati: {x}.", x=", ".join(T(f) for f in fatto) or T("niente"))
@@ -1606,5 +1706,9 @@ class App(Adw.Application):
 
 
 if __name__ == "__main__":
+    import signal
     invia = "--invia" in sys.argv
-    sys.exit(App(invia=invia).run([a for a in sys.argv if a != "--invia"]))
+    applicazione = App(invia=invia)
+    # «kill» o spegnimento: chiusura ordinata (firewall richiuso, rete del cavo rimessa com'era)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (applicazione.quit(), False)[1])
+    sys.exit(applicazione.run([a for a in sys.argv if a != "--invia"]))

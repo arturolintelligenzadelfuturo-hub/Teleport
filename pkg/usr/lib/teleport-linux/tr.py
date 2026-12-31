@@ -6,9 +6,9 @@ _L = (os.environ.get("LANGUAGE") or os.environ.get("LC_ALL") or os.environ.get("
       or os.environ.get("LANG") or "").split(":")[0][:2].lower()
 if not _L:
     try:
-        _L = (locale.getlocale()[0] or "it")[:2].lower()
+        _L = (locale.getlocale()[0] or "en")[:2].lower()
     except ValueError:
-        _L = "it"
+        _L = "en"
 
 EN, FR = 0, 1
 D = {
@@ -377,6 +377,17 @@ D = {
     'B) Con una chiavetta: copia sul PC vecchio il file teleport-linux.pyz e avvialo con «python3 teleport-linux.pyz».': ('B) With a USB stick: copy teleport-linux.pyz to the old PC and start it with “python3 teleport-linux.pyz”.', "B) Avec une clé USB : copiez teleport-linux.pyz sur l'ancien PC et lancez-le avec « python3 teleport-linux.pyz »."),
     'Canale YouTube': ('YouTube channel', 'Chaîne YouTube'),
     'Crediti': ('Credits', 'Crédits'),
+    "La porta di rete via cavo di questo PC è già collegata alla rete di casa: usa la stessa rete per i due PC, oppure scollegala dal router e collega il cavo all'altro PC.": ("This PC's wired port is already connected to the home network: put both PCs on the same network, or unplug it from the router and connect the cable to the other PC.", "Le port réseau filaire de ce PC est déjà relié au réseau de la maison : mettez les deux PC sur le même réseau, ou débranchez-le du routeur et branchez le câble sur l'autre PC."),
+    'Cavo di rete diretto': ('Direct network cable', 'Câble réseau direct'),
+    'Più veloce: collega i due PC con un cavo di rete, senza router. Attivalo su tutti e due i PC.': ('Faster: connect the two PCs with a network cable, no router needed. Turn it on on both PCs.', 'Plus rapide : reliez les deux PC avec un câble réseau, sans routeur. Activez-le sur les deux PC.'),
+    'Collegato via cavo: questo PC è {ip}.': ('Connected by cable: this PC is {ip}.', 'Connecté par câble : ce PC est {ip}.'),
+    "Per il cavo diretto serve NetworkManager. Imposta a mano l'indirizzo {ip} (maschera 255.255.255.0, senza gateway) sulla scheda di rete via cavo.": ('The direct cable needs NetworkManager. Set the address {ip} by hand (mask 255.255.255.0, no gateway) on the wired network card.', "Le câble direct nécessite NetworkManager. Définissez à la main l'adresse {ip} (masque 255.255.255.0, sans passerelle) sur la carte réseau filaire."),
+    'Questo PC non ha una porta di rete via cavo (o non è attiva).': ('This PC has no wired network port (or it is not active).', "Ce PC n'a pas de port réseau filaire (ou il n'est pas actif)."),
+    'Non sento il cavo: collegalo bene ai due PC e riprova.': ('No cable detected: plug it firmly into both PCs and try again.', 'Câble non détecté : branchez-le bien sur les deux PC et réessayez.'),
+    'Collega il cavo di rete tra i due PC…': ('Connect the network cable between the two PCs…', 'Branchez le câble réseau entre les deux PC…'),
+    'Preparo il collegamento via cavo…': ('Setting up the cable connection…', 'Préparation de la connexion par câble…'),
+    "Non riesco a preparare il cavo. Imposta a mano l'indirizzo {ip} (maschera 255.255.255.0, senza gateway) sulla scheda di rete via cavo.": ("I can't set up the cable. Set the address {ip} by hand (mask 255.255.255.0, no gateway) on the wired network card.", "Impossible de préparer le câble. Définissez à la main l'adresse {ip} (masque 255.255.255.0, sans passerelle) sur la carte réseau filaire."),
+    "Non riesco ad attivare il cavo. Imposta a mano l'indirizzo {ip} (maschera 255.255.255.0, senza gateway) sulla scheda di rete via cavo.": ("I can't activate the cable. Set the address {ip} by hand (mask 255.255.255.0, no gateway) on the wired network card.", "Impossible d'activer le câble. Définissez à la main l'adresse {ip} (masque 255.255.255.0, sans passerelle) sur la carte réseau filaire."),
     'Sito web': ('Website', 'Site web'),
     'Social e link': ('Social and links', 'Réseaux et liens'),
     'PayPal · sostieni il progetto': ('PayPal · support the project', 'PayPal · soutenir le projet'),
@@ -404,8 +415,9 @@ D = {
 
 def T(s, **kw):
     t = D.get(s)
-    if t and _L == "en":
-        s = t[EN]
-    elif t and _L == "fr":
+    # italiano e francese se il sistema e' in quelle lingue, inglese per tutte le altre
+    if t and _L == "fr":
         s = t[FR]
+    elif t and _L != "it":
+        s = t[EN]
     return s.format(**kw) if kw else s

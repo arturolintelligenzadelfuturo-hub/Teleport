@@ -19,6 +19,7 @@ Sicurezza:
 import base64
 import hashlib
 import hmac
+import getpass
 import json
 import os
 import re
@@ -40,7 +41,7 @@ VERSION = 3  # 2: codice con SPAKE2 e ripresa; 3: scelta dei singoli file
 # Versione del programma (uguale al pacchetto .deb). Dalla 1.0.12 i due PC se la dicono
 # dopo il codice: se il PC vecchio ha una versione piu' vecchia, prende quella nuova dal
 # PC nuovo e riparte da solo (stesso codice, stessa porta).
-VERSIONE_APP = "1.2.3"
+VERSIONE_APP = "1.3.0"
 MAX_AGGIORNAMENTO = 50 * 1024 * 1024
 SERVICE = "_teleport-linux._tcp"
 LIB = os.path.dirname(os.path.abspath(__file__))
@@ -253,6 +254,226 @@ def home():
 
 def nome_pc():
     return socket.gethostname()
+
+
+# ------------------------------------------------------------ cavo diretto
+# I due PC collegati con un cavo di rete, senza router: nessuno da' gli indirizzi, quindi
+# Teleport aggiunge un profilo di rete TEMPORANEO (save no: sparisce anche al riavvio del PC),
+# solo per questo utente, senza gateway (internet resta sul Wi-Fi). Alla fine lo cancella e
+# riattiva il profilo che c'era sulla scheda. I profili dell'utente non si modificano mai.
+# Un guardiano staccato lo cancella comunque se Teleport muore senza poterlo fare.
+CAVO_NOME = "teleport-linux-cavo"
+# due reti: se una e' gia' usata da questo PC (es. la rete di casa) si usa l'altra
+CAVO_RETI = (("192.168.77.0/24", {"nuovo": "192.168.77.1", "vecchio": "192.168.77.2"}),
+             ("10.177.77.0/24", {"nuovo": "10.177.77.1", "vecchio": "10.177.77.2"}))
+_cavo = {"ip": None, "uuid": None, "prima": None, "gen": 0}
+_cavo_lock = threading.Lock()
+
+
+class Annullato(Exception):
+    pass
+
+
+def cavo_richiesta():
+    """Ogni accensione/spegnimento chiede un nuovo turno: le operazioni vecchie ancora in corso
+    non toccano piu' niente (niente gare tra thread)."""
+    _cavo["gen"] += 1
+    return _cavo["gen"]
+
+
+def _nmcli(*args, timeout=20):
+    return run(["nmcli", *args], timeout=timeout)
+
+
+def _ipv4_della_scheda(scheda):
+    r = run(["ip", "-4", "-o", "addr", "show", "dev", scheda], timeout=5)
+    return re.findall(r"inet (\d+\.\d+\.\d+\.\d+)/", r.stdout) if r and r.returncode == 0 else []
+
+
+def _schede_cavo():
+    """Schede di rete via cavo gestite da NetworkManager: [(nome, cavo_inserito, gia_in_rete)]."""
+    r = _nmcli("-t", "-f", "DEVICE,TYPE,STATE", "device", timeout=10)
+    if not r or r.returncode != 0:
+        return []
+    schede = []
+    for riga in r.stdout.splitlines():
+        p = riga.split(":")
+        if len(p) >= 3 and p[1] == "ethernet" and p[2] != "unmanaged" and re.fullmatch(r"[\w.-]{1,15}", p[0]):
+            try:
+                with open(f"/sys/class/net/{p[0]}/carrier") as f:
+                    dentro = f.read().strip() == "1"
+            except OSError:
+                dentro = False
+            # gia' in rete: ha un indirizzo che non e' del cavo diretto (es. cavo verso il router)
+            in_rete = any(not _nel_cavo(x) and not x.startswith("169.254.") for x in _ipv4_della_scheda(p[0]))
+            schede.append((p[0], dentro, in_rete))
+    return schede
+
+
+def _uuid_cavo():
+    r = _nmcli("-t", "-f", "UUID,NAME", "connection", "show", timeout=10)
+    if not r or r.returncode != 0:
+        return []
+    return [x.split(":", 1)[0] for x in r.stdout.splitlines() if x.split(":", 1)[-1] == CAVO_NOME]
+
+
+def cavo_presente():
+    """Il nostro profilo temporaneo c'e' ancora (es. dopo un riavvio per aggiornamento)?"""
+    return bool(_uuid_cavo())
+
+
+def cavo_ip():
+    """Indirizzo di questo PC sul cavo diretto, se attivo."""
+    if _cavo["ip"] is None:
+        u = _uuid_cavo()
+        ip = ""
+        if u:
+            r = _nmcli("-g", "ipv4.addresses", "connection", "show", "uuid", u[0], timeout=10)
+            prima = (r.stdout.strip().split(",")[0].split("/")[0].strip() if r and r.returncode == 0 else "")
+            ip = prima if _nel_cavo(prima) else ""
+            _cavo["uuid"] = u[0]
+        _cavo["ip"] = ip
+    return _cavo["ip"] or None
+
+
+def ip_invio():
+    """Indirizzo da mostrare sul PC vecchio: quello del cavo, se attivo."""
+    return cavo_ip() or ip_locale()
+
+
+def _reti_occupate():
+    """Reti gia' usate da questo PC (indirizzi e rotte), escluso il nostro profilo."""
+    import ipaddress
+    occ = []
+    r = run(["ip", "-4", "-o", "route", "show"], timeout=5)
+    for riga in (r.stdout.splitlines() if r and r.returncode == 0 else []):
+        x = riga.split()[0]
+        if x != "default":
+            try:
+                occ.append(ipaddress.ip_network(x, strict=False))
+            except ValueError:
+                pass
+    return occ
+
+
+def _guardiano(uuid):
+    """Processo staccato: quando Teleport muore (anche male) cancella il profilo del cavo.
+    Dopo un aggiornamento il PID resta lo stesso (execv), quindi il cavo resta attivo."""
+    nmcli = shutil.which("nmcli")
+    if not nmcli or not re.fullmatch(r"[0-9a-f-]{36}", uuid):
+        return
+    script = 'while kill -0 "$1" 2>/dev/null; do sleep 2; done; "$2" connection delete uuid "$3" >/dev/null 2>&1'
+    try:
+        subprocess.Popen(["/bin/sh", "-c", script, "teleport-guardiano", str(os.getpid()), nmcli, uuid],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
+def _a_mano(ip):
+    return T("Non riesco a preparare il cavo. Imposta a mano l'indirizzo {ip} "
+             "(maschera 255.255.255.0, senza gateway) sulla scheda di rete via cavo.", ip=ip)
+
+
+def cavo_su(ruolo, turno, stato=lambda s: None, attesa=90):
+    """Prepara il cavo diretto per il PC «nuovo» o «vecchio». Aspetta che il cavo sia inserito.
+    Restituisce l'indirizzo di questo PC; Errore se non riesce, Annullato se nel frattempo
+    l'utente ha spento l'interruttore."""
+    import ipaddress
+    import pwd
+    if ruolo not in ("nuovo", "vecchio"):
+        raise Errore("ruolo")
+    if not shutil.which("nmcli"):
+        raise Errore(T("Per il cavo diretto serve NetworkManager. Imposta a mano l'indirizzo {ip} "
+                       "(maschera 255.255.255.0, senza gateway) sulla scheda di rete via cavo.",
+                       ip=CAVO_RETI[0][1][ruolo]))
+    fine = time.monotonic() + attesa
+    while True:
+        if turno != _cavo["gen"]:
+            raise Annullato()
+        schede = _schede_cavo()
+        libere = [n for n, c, rete in schede if c and not rete]
+        if libere:
+            break
+        if not schede:
+            raise Errore(T("Questo PC non ha una porta di rete via cavo (o non è attiva)."))
+        if time.monotonic() > fine:
+            if any(c for _n, c, _r in schede):
+                raise Errore(T("La porta di rete via cavo di questo PC è già collegata alla rete di casa: "
+                               "usa la stessa rete per i due PC, oppure scollegala dal router e collega il cavo all'altro PC."))
+            raise Errore(T("Non sento il cavo: collegalo bene ai due PC e riprova."))
+        stato(T("Collega il cavo di rete tra i due PC…"))
+        time.sleep(1)
+    scheda = libere[0]
+    with _cavo_lock:
+        if turno != _cavo["gen"]:
+            raise Annullato()
+        stato(T("Preparo il collegamento via cavo…"))
+        _cavo_togli()  # un profilo rimasto da prima
+        occ = _reti_occupate()
+        indirizzi = [f"{ipm[ruolo]}/24" for rete, ipm in CAVO_RETI
+                     if not any(ipaddress.ip_network(rete).overlaps(o) for o in occ)]
+        if not indirizzi:
+            raise Errore(_a_mano(CAVO_RETI[0][1][ruolo]))
+        r = _nmcli("-t", "-f", "UUID,DEVICE", "connection", "show", "--active", timeout=10)
+        prima = [x.split(":", 1)[0] for x in (r.stdout.splitlines() if r and r.returncode == 0 else [])
+                 if x.split(":", 1)[-1] == scheda]
+        utente = pwd.getpwuid(os.getuid()).pw_name
+        r = _nmcli("connection", "add", "save", "no", "type", "ethernet", "con-name", CAVO_NOME,
+                   "ifname", scheda, "connection.autoconnect", "no", "connection.permissions", f"user:{utente}",
+                   "ipv4.method", "manual", "ipv4.addresses", ",".join(indirizzi), "ipv4.never-default", "yes",
+                   "ipv6.method", "ignore", timeout=30)
+        uuid = re.search(r"\(([0-9a-f-]{36})\)", r.stdout or "") if r and r.returncode == 0 else None
+        if not uuid:
+            registro(f"cavo: add non riuscito: {(r.stderr if r else '').strip()[:200]}")
+            raise Errore(_a_mano(indirizzi[0].split("/")[0]))
+        _cavo.update(uuid=uuid.group(1), prima=prima[0] if prima else None)
+        _guardiano(_cavo["uuid"])
+        r = _nmcli("connection", "up", "uuid", _cavo["uuid"], "ifname", scheda, timeout=40)
+        if not r or r.returncode != 0:
+            registro(f"cavo: up non riuscito: {(r.stderr if r else '').strip()[:200]}")
+            _cavo_togli()
+            raise Errore(_a_mano(indirizzi[0].split("/")[0]))
+        if turno != _cavo["gen"]:  # spento mentre si attivava
+            _cavo_togli()
+            raise Annullato()
+        _cavo["ip"] = indirizzi[0].split("/")[0]
+        registro(f"cavo: attivo su {scheda} come {', '.join(indirizzi)}")
+        return _cavo["ip"]
+
+
+def _cavo_togli():
+    """(con il lock) cancella il nostro profilo e riattiva quello di prima sulla scheda."""
+    for u in set(_uuid_cavo() + ([_cavo["uuid"]] if _cavo["uuid"] else [])):
+        _nmcli("connection", "delete", "uuid", u, timeout=30)
+        registro("cavo: profilo temporaneo tolto")
+    prima, _cavo["prima"] = _cavo["prima"], None
+    if prima and re.fullmatch(r"[0-9a-f-]{36}", prima):
+        # in sottofondo: se la scheda non ha rete (cavo diretto) non deve far aspettare nessuno
+        try:
+            subprocess.Popen(["nmcli", "connection", "up", "uuid", prima], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+    _cavo.update(ip=None, uuid=None)
+
+
+def cavo_giu(turno=None):
+    """Toglie il profilo temporaneo del cavo: la rete torna com'era. Sicuro da chiamare sempre.
+    Con un turno vecchio (l'utente ha gia' riacceso) non fa niente."""
+    if not shutil.which("nmcli"):
+        return
+    with _cavo_lock:
+        if turno is not None and turno != _cavo["gen"]:
+            return
+        _cavo_togli()
+
+
+def in_continua():
+    """Ripartito dopo un aggiornamento (il cavo, se c'era, va tenuto)."""
+    import sys
+    return bool(_CONTINUA) or "--continua" in sys.argv
 
 
 def ip_locale():
@@ -1699,7 +1920,7 @@ class Invio:
             self.avvisa("stato", T("In attesa del PC nuovo…"))
         self.annuncio = Annuncio(self.porta)
         # l'indirizzo si mostra sempre: se l'annuncio in rete non arriva, il PC nuovo lo scrive a mano
-        self.avvisa("manuale", f"{ip_locale()}:{self.porta}")
+        self.avvisa("manuale", f"{ip_invio()}:{self.porta}")
         threading.Thread(target=self._ciclo, daemon=True).start()
 
     def _ciclo(self):
@@ -1739,7 +1960,7 @@ class Invio:
                 if esito == "perso":
                     perso = True
                     inizio = time.monotonic()  # un'ora per ricollegarsi
-                    registro(f"invio: aspetto che il PC nuovo si ricolleghi (indirizzo di questo PC {ip_locale()})")
+                    registro(f"invio: aspetto che il PC nuovo si ricolleghi (indirizzo di questo PC {ip_invio()})")
                 if esito == "codice":
                     sbagliati += 1
                     if sbagliati >= MAX_TENTATIVI:
@@ -2239,6 +2460,14 @@ class Invio:
 
 
 # ---------------------------------------------------------------- PC NUOVO
+def _nel_cavo(ip):
+    import ipaddress
+    try:
+        return any(ipaddress.ip_address(ip) in ipaddress.ip_network(r) for r, _ in CAVO_RETI)
+    except ValueError:
+        return False
+
+
 def cerca_pc(secondi=4):
     """PC vecchi annunciati sulla rete locale (mDNS)."""
     if not shutil.which("avahi-browse"):
@@ -2255,7 +2484,10 @@ def cerca_pc(secondi=4):
             for x in re.findall(r'"([^"]*)"', ";".join(p[9:])):
                 k, _, v = x.replace("\\032", " ").partition("=")
                 txt[k] = _pulito(v)
-            trovati[(p[7], p[8])] = {"nome": nome, "ip": p[7], "porta": int(p[8]),
+            chiave = (nome, p[8])
+            if chiave in trovati and _nel_cavo(trovati[chiave]["ip"]) and not _nel_cavo(p[7]):
+                continue  # stesso PC visto anche dal Wi-Fi: resta l'indirizzo del cavo, piu' veloce
+            trovati[chiave] = {"nome": nome, "ip": p[7], "porta": int(p[8]),
                                      "os": txt.get("os", ""),
                                      "tipo": txt.get("tipo") if txt.get("tipo") in ("portatile", "fisso") else ""}
     return list(trovati.values())
