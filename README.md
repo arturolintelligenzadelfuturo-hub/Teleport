@@ -4,7 +4,7 @@
 
 **Dal vecchio PC al nuovo, senza fili.** Teleport Linux porta file, impostazioni, browser, reti Wi-Fi, chiavi e macchine virtuali da un vecchio PC Linux a un nuovo PC Linux, sulla rete di casa.
 
-**Scarica / Download / Télécharger 1.4.2:** [teleport-linux_1.4.2_all.deb](releases/1.4.2/teleport-linux_1.4.2_all.deb) · [teleport-linux.pyz](releases/1.4.2/teleport-linux.pyz) · [SHA256SUMS](releases/1.4.2/SHA256SUMS) · [note](releases/1.4.2/NOTE.md)
+**Scarica / Download / Télécharger 1.4.3:** [teleport-linux_1.4.3_all.deb](releases/1.4.3/teleport-linux_1.4.3_all.deb) · [teleport-linux.pyz](releases/1.4.3/teleport-linux.pyz) · [SHA256SUMS](releases/1.4.3/SHA256SUMS) · [note](releases/1.4.3/NOTE.md)
 
 <p align="center"><img src="docs/schermate.png" alt="Teleport Linux" width="820"></p>
 
@@ -49,7 +49,7 @@ Italiano e francese partono da soli quando il sistema è in quella lingua; per t
 
 | Sistema | Pacchetto |
 |---|---|
-| Debian, Ubuntu e derivate | `sudo apt install ./teleport-linux_1.4.2_all.deb` |
+| Debian, Ubuntu e derivate | `sudo apt install ./teleport-linux_1.4.3_all.deb` |
 | Qualunque Linux, senza installare | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch e altri | AppImage e Flatpak in preparazione |
 
@@ -101,7 +101,7 @@ Italian and French start automatically when the system uses them; in any other l
 
 | **System** | **Package** |
 | --- | --- |
-| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.4.2_all.deb` |
+| Debian, Ubuntu and derivatives | `sudo apt install ./teleport-linux_1.4.3_all.deb` |
 | Any Linux distribution, no installation required | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch and others | AppImage and Flatpak in preparation |
 
@@ -152,7 +152,7 @@ L'italien et le français se lancent tout seuls quand le système est dans cette
 
 | **Système** | **Paquet** |
 | --- | --- |
-| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.4.2_all.deb` |
+| Debian, Ubuntu et dérivés | `sudo apt install ./teleport-linux_1.4.3_all.deb` |
 | Toute distribution Linux, sans installation | `python3 -I teleport-linux.pyz` |
 | Fedora, Arch et autres | AppImage et Flatpak en préparation |
 

@@ -41,7 +41,7 @@ VERSION = 3  # 2: codice con SPAKE2 e ripresa; 3: scelta dei singoli file
 # Versione del programma (uguale al pacchetto .deb). Dalla 1.0.12 i due PC se la dicono
 # dopo il codice: se il PC vecchio ha una versione piu' vecchia, prende quella nuova dal
 # PC nuovo e riparte da solo (stesso codice, stessa porta).
-VERSIONE_APP = "1.4.2"
+VERSIONE_APP = "1.4.3"
 MAX_AGGIORNAMENTO = 50 * 1024 * 1024
 SERVICE = "_teleport-linux._tcp"
 LIB = os.path.dirname(os.path.abspath(__file__))
@@ -3253,9 +3253,10 @@ def formato_disco(p):
     return info["format"]
 
 
-def pulisci_xml_vm(radice, nuovi, nvram_nuovo, formati=None):
+def pulisci_xml_vm(radice, nuovi, nvram_nuovo, formati=None, rete="network"):
     """Toglie dall'XML della VM tutto quello che tocca questo PC. Modifica radice.
-    formati: disco originale -> 'raw'/'qcow2' controllato con qemu-img."""
+    formati: disco originale -> 'raw'/'qcow2' controllato con qemu-img.
+    rete: "network" (rete «default» di libvirt) o "user" (VM dell'utente, senza permessi)."""
     for el in list(radice):
         if el.tag not in XML_RADICE_OK:  # anche qemu:commandline, sysinfo, cputune, on_crash
             radice.remove(el)
@@ -3323,8 +3324,11 @@ def pulisci_xml_vm(radice, nuovi, nvram_nuovo, formati=None):
         elif el.tag == "interface":
             _tieni_figli(el, {"mac", "model", "address", "boot", "link", "mtu"})
             el.attrib.clear()
-            el.set("type", "network")
-            ET_SubElement(el, "source").set("network", "default")
+            if rete == "user":  # in qemu:///session la rete «default» non c'e'
+                el.set("type", "user")
+            else:
+                el.set("type", "network")
+                ET_SubElement(el, "source").set("network", "default")
         elif el.tag == "graphics":
             if tipo not in ("spice", "vnc"):
                 via = True
@@ -3387,15 +3391,24 @@ def ET_SubElement(padre, tag):
     return SubElement(padre, tag)
 
 
-def importa_vm(cartella, avvisa, dove=None):
-    """Ricrea la VM. Restituisce 'definita', 'salvata' o 'errore'.
-    In dove (lista) aggiunge dove trovarla: {"nome", "esito", "cartella"}."""
+def importa_vm(cartella, avvisa, dove=None, ripresa=False):
+    """Ricrea la VM e la registra in libvirt, cosi' compare in Virtual Machine Manager.
+    Restituisce 'definita', 'salvata' o 'errore'. In dove (lista) aggiunge dove trovarla:
+    {"nome", "esito", "cartella", "uri", "motivo", "codice"}. Con ripresa=True la cartella
+    e' gia' quella in «Macchine virtuali» (nuovo tentativo dopo aver installato libvirt)."""
     dove = dove if dove is not None else []
     try:
         with open(os.path.join(cartella, "vm.json")) as f:
             info = json.load(f)
+        if not isinstance(info, dict):
+            raise ValueError
     except (OSError, ValueError):
         return "errore"
+    perche = {"codice": "", "motivo": ""}
+
+    def motivo(codice, testo):
+        if not perche["codice"]:
+            perche["codice"], perche["motivo"] = codice, testo
     uri = info.get("uri") if info.get("uri") in URI else "session"
     nome = _nome_sicuro(info.get("nome"))
     xml = str(info.get("xml", ""))
@@ -3414,22 +3427,35 @@ def importa_vm(cartella, avvisa, dove=None):
     def libvirt_vivo(u):
         r = _virsh(u, "uri", timeout=20)
         return bool(r and r.returncode == 0 and r.stdout.strip())
-    if uri == "system" and libvirt_vivo("system"):
+    # al nuovo tentativo i file sono in «Macchine virtuali» e l'aiutante di sistema non li accetta:
+    # la VM va tra quelle dell'utente (compare lo stesso in Virtual Machine Manager)
+    if uri == "system" and not ripresa and libvirt_vivo("system"):
         dest_dir = "/var/lib/libvirt/images"
     else:
         dest_dir = os.path.join(h, ".local/share/libvirt/images")
         uri = "session"
     # virsh da solo non basta (nella lite c'e' libvirt-clients ma non il servizio)
     ok_virsh = radice is not None and libvirt_vivo(uri)
+    if radice is None:
+        motivo("xml", T("La descrizione della VM non è leggibile."))
+    elif not ok_virsh:
+        motivo("manca", T("Su questo PC manca Virtual Machine Manager (libvirt), oppure il servizio è spento."))
     if ok_virsh:
         # c'e' gia' una VM con lo stesso nome o uuid: non la sovrascriviamo
         nome_xml = (radice.findtext("name") or "").strip()
-        for chi in (nome_xml, uuid):
-            r = _virsh(uri, "domuuid", "--", chi, timeout=20) if chi else None
+        dove_cerco = [uri] + (["system"] if ripresa and uri != "system" else [])
+        for chi, u in ((c, u) for c in (nome_xml, uuid) for u in dove_cerco):
+            r = _virsh(u, "domuuid", "--", chi, timeout=20) if chi else None
             if r and r.returncode == 0:
                 avvisa(T("La VM «{nome}» c'e' gia' su questo PC: la metto in una cartella.", nome=nome))
+                motivo("doppia", T("Su questo PC c'è già una VM con lo stesso nome: non l'ho sovrascritta."))
                 ok_virsh = False
                 break
+    if ok_virsh and ripresa and any(not os.path.isfile(os.path.join(cartella, os.path.basename(str(d.get("arc", "")))))
+                                    for d in info.get("dischi", [])):
+        # al nuovo tentativo tutti i dischi devono essere ancora nella cartella, se no la VM nascerebbe vuota
+        motivo("disco-via", T("Un disco della VM non è più nella cartella."))
+        ok_virsh = False
     if ok_virsh:
         for d in info.get("dischi", []):
             src = os.path.join(cartella, os.path.basename(str(d.get("arc", ""))))
@@ -3440,12 +3466,14 @@ def importa_vm(cartella, avvisa, dove=None):
             if not fmt:
                 avvisa(T("Il disco della VM «{nome}» non è un formato sicuro (raw/qcow2 senza file collegati): "
                          "la metto in una cartella.", nome=nome))
+                motivo("disco", T("Il disco non è in un formato sicuro (raw o qcow2 senza file collegati)."))
                 ok_virsh = False
                 break
             formati[str(d.get("orig"))] = fmt
             if uri == "system":
                 r = run(["pkexec", os.path.join(LIB, "installa-disco-vm"), src, base], timeout=3600)
                 if not r or r.returncode != 0 or not r.stdout.strip().startswith(dest_dir + "/"):
+                    motivo("permesso", T("Il disco non è stato copiato tra le VM di sistema (password non data?)."))
                     ok_virsh = False
                     break
                 if os.path.lexists(src):
@@ -3498,13 +3526,16 @@ def importa_vm(cartella, avvisa, dove=None):
         elif not tpm_ok:
             # senza il TPM giusto Windows non parte (BitLocker): non definiamo, salviamo in cartella
             avvisa(T("Il TPM della VM «{nome}» non e' stato installato: la metto in una cartella.", nome=nome))
+            motivo("tpm", T("Il TPM della VM non è stato installato (serve swtpm): senza, Windows non parte."))
             ok_virsh = False
     import copy
     def xml_pulito(mappa, nv, fm=None):
         if radice is None:
             return ""
         r2 = copy.deepcopy(radice)
-        pulisci_xml_vm(r2, mappa, nv, fm)
+        pulisci_xml_vm(r2, mappa, nv, fm, "user" if uri == "session" else "network")
+        if ok_virsh:
+            sistema_macchina(r2, uri)
         return ET.tostring(r2, encoding="unicode")
     testo = xml_pulito(nuovi, nvram_nuovo, formati)
     if ok_virsh:
@@ -3514,17 +3545,46 @@ def importa_vm(cartella, avvisa, dove=None):
         os.unlink(f.name)
         if r and r.returncode == 0:
             registro(f"VM definita in libvirt ({uri})")
-            dove.append({"nome": (radice.findtext("name") or nome).strip(), "esito": "definita",
+            nome_vm = (radice.findtext("name") or nome).strip()
+            if uri == "system" and radice.find("devices/interface") is not None:
+                rete_default_attiva()
+            if uri == "session":
+                virt_manager_vede_session()
+            if ripresa:  # i dischi sono andati tra le VM: togliamo quello che resta nella cartella
+                for x in ("vm.json", ".teleport-vm.json", "LEGGIMI.txt", nome + ".xml"):
+                    if os.path.lexists(os.path.join(cartella, x)):
+                        os.remove(os.path.join(cartella, x))
+                try:
+                    os.rmdir(cartella)
+                except OSError:
+                    pass
+            dove.append({"nome": nome_vm, "esito": "definita", "uri": URI[uri], "motivo": "", "codice": "",
                          "cartella": os.path.dirname(next(iter(nuovi.values()), "")) or dest_dir})
             return "definita"
+        errore = ((r.stderr if r else "") or "").strip().splitlines()
+        errore = errore[-1][:200] if errore else ""
+        registro(f"virsh define non riuscito ({uri}): {errore}")
+        e_min = errore.lower()
+        if "firmware" in e_min and ("unable to find" in e_min or "no firmware" in e_min or "not found" in e_min):
+            motivo("uefi", T("Manca il firmware UEFI per le VM (pacchetto ovmf)."))
+        else:
+            motivo("define", T("libvirt non ha accettato la VM: {e}", e=errore or "?"))
     # niente virt-manager (es. Bucky Linux lite) o errore: salviamo tutto in una cartella
-    dest = os.path.join(h, T("Macchine virtuali"), nome)
-    if os.path.exists(dest):
-        dest = _nome_libero(dest)
-    os.makedirs(dest, exist_ok=True)
-    for x in os.listdir(cartella):
-        if x != "vm.json":
-            shutil.move(os.path.join(cartella, x), os.path.join(dest, x))
+    if ripresa:
+        dest = cartella
+    else:
+        dest = os.path.join(h, T("Macchine virtuali"), nome)
+        if os.path.exists(dest):
+            dest = _nome_libero(dest)
+        os.makedirs(dest, exist_ok=True)
+        for x in os.listdir(cartella):
+            if x != "vm.json":
+                shutil.move(os.path.join(cartella, x), os.path.join(dest, x))
+        try:  # per riprovare a registrarla piu' tardi (per esempio dopo aver installato libvirt)
+            with open(os.path.join(dest, ".teleport-vm.json"), "w") as f:
+                json.dump(info, f)
+        except OSError:
+            pass
     # XML ripulito che punta ai file in questa cartella
     mappa = dict(nuovi)
     for d in info.get("dischi", []):
@@ -3542,9 +3602,121 @@ def importa_vm(cartella, avvisa, dove=None):
     with open(os.path.join(dest, "LEGGIMI.txt"), "w") as f:
         f.write(T("Macchina virtuale arrivata dal vecchio PC. Installa Virtual Machine Manager "
                   "(virt-manager) e importa il disco, oppure usa: virsh define {x}", x=nome + ".xml") + "\n")
-    registro("VM salvata in una cartella")
-    dove.append({"nome": nome, "esito": "salvata", "cartella": dest})
+    if ripresa and os.path.lexists(os.path.join(dest, "vm.json")):
+        os.remove(os.path.join(dest, "vm.json"))
+    registro(f"VM salvata in una cartella ({perche['codice'] or '?'})")
+    dove.append({"nome": nome, "esito": "salvata", "cartella": dest, "uri": "",
+                 "motivo": perche["motivo"], "codice": perche["codice"]})
     return "salvata"
+
+
+def riprova_vm(cartella, avvisa, dove):
+    """Nuovo tentativo di registrare in libvirt una VM rimasta in «Macchine virtuali»."""
+    j = os.path.join(cartella, ".teleport-vm.json")
+    if not os.path.isfile(j) or os.path.islink(j):
+        return "errore"
+    v = os.path.join(cartella, "vm.json")
+    if os.path.lexists(v):
+        os.remove(v)  # mai scrivere attraverso un link
+    shutil.copyfile(j, v)
+    return importa_vm(cartella, avvisa, dove, ripresa=True)
+
+
+def _macchine(uri):
+    """Tipi di macchina che il QEMU di questo PC conosce (da virsh capabilities)."""
+    r = _virsh(uri, "capabilities", timeout=30)
+    if not r or r.returncode != 0:
+        return None
+    import xml.etree.ElementTree as ET
+    try:
+        cap = ET.fromstring(r.stdout)
+    except ET.ParseError:
+        return None
+    nomi = set()
+    for m in cap.iter("machine"):
+        if m.text:
+            nomi.add(m.text.strip())
+        if m.get("canonical"):
+            nomi.add(m.get("canonical"))
+    return nomi
+
+
+def sistema_macchina(radice, uri):
+    """Se il tipo di macchina della VM (es. pc-q35-8.2) non c'e' nel QEMU di questo PC,
+    usa il nome generico (q35 o pc): altrimenti la VM non si registra o non parte."""
+    t = radice.find("os/type")
+    if t is None or not t.get("machine"):
+        return
+    nomi = _macchine(uri)
+    if not nomi or t.get("machine") in nomi:
+        return
+    m = t.get("machine")
+    nuovo = "q35" if "q35" in m else "pc" if m.startswith("pc") else ""
+    if nuovo and nuovo in nomi:
+        t.set("machine", nuovo)
+    else:
+        del t.attrib["machine"]  # sceglie libvirt
+    registro(f"tipo di macchina {m} non disponibile: uso {nuovo or 'quello predefinito'}")
+
+
+def rete_default_attiva():
+    """La rete «default» di libvirt deve essere accesa (e partire da sola), se no la VM non si avvia."""
+    r = _virsh("system", "net-info", "default", timeout=20)
+    if not r or r.returncode != 0:
+        return False
+    if re.search(r"^Active:\s+yes", r.stdout, re.M | re.I) is None:
+        _virsh("system", "net-start", "default", timeout=30)
+    if re.search(r"^Autostart:\s+yes", r.stdout, re.M | re.I) is None:
+        _virsh("system", "net-autostart", "default", timeout=20)
+    return True
+
+
+def virt_manager_vede_session():
+    """Virtual Machine Manager di solito mostra solo le VM di sistema: aggiungiamo la
+    connessione «QEMU/KVM utente», cosi' le VM dell'utente compaiono nell'elenco."""
+    if not shutil.which("gsettings"):
+        return False
+    schema = "org.virt-manager.virt-manager.connections"
+    r = run(["gsettings", "list-schemas"], timeout=20)
+    if not r or schema not in r.stdout.split():
+        return False
+    ok = True
+    for chiave in ("uris", "autoconnect"):
+        r = run(["gsettings", "get", schema, chiave], timeout=20)
+        if not r or r.returncode != 0:
+            return False
+        if "\\" in r.stdout:
+            return False  # valori con caratteri speciali: non li tocchiamo
+        valori = re.findall(r"'([^']*)'", r.stdout)
+        if "qemu:///session" in valori:
+            continue
+        if chiave == "uris" and not valori and libvirt_sistema_presente():
+            valori.append("qemu:///system")  # elenco vuoto: senza, sparirebbero le VM di sistema
+        valori.append("qemu:///session")
+        r = run(["gsettings", "set", schema, chiave, "[" + ", ".join("'%s'" % v for v in valori) + "]"],
+                timeout=20)
+        ok = ok and bool(r and r.returncode == 0)
+    return ok
+
+
+def pacchetti_vm():
+    """Pacchetti che servono per registrare e avviare le VM (Debian/Ubuntu), solo quelli che mancano."""
+    if not shutil.which("dpkg-query") or not shutil.which("apt-get"):
+        return []
+    import platform
+    serve = ["virt-manager", "libvirt-daemon-system", "qemu-utils", "swtpm-tools"]
+    if platform.machine() in ("x86_64", "i686"):
+        serve += ["qemu-system-x86", "ovmf"]
+    elif platform.machine() in ("aarch64", "arm64"):
+        serve += ["qemu-system-arm", "qemu-efi-aarch64"]
+    else:
+        serve.append("qemu-system")
+    manca = []
+    for p in serve:
+        r = run(["dpkg-query", "-W", "-f=${Status}", p], timeout=20)
+        if not r or "install ok installed" not in r.stdout:
+            manca.append(p)
+    return manca
 
 
 SEZIONI_DCONF_NO = ("system/", "org/gnome/settings-daemon/plugins/power",

@@ -1770,12 +1770,21 @@ class Finestra(Adw.ApplicationWindow):
         self.lbl_dopo.set_label(dopo)
         self.mostra("finito")
 
+    RIPROVABILI = ("manca",)  # VM mai toccate perche' mancava libvirt: si registrano dopo averlo installato
+
     def mostra_vm(self, vms):
-        if not vms:
-            return
+        """Pagina finale: dove sono le VM. Quelle registrate si aprono in Virtual Machine Manager;
+        per le altre si dice il motivo e, se si puo', si offre di installare quello che manca."""
         import shutil
+        self.vms = [dict(v) for v in vms]
+        for r in getattr(self, "_righe_vm", []):
+            self.grp_vm.remove(r)
+        self._righe_vm = []
+        if not self.vms:
+            self.grp_vm.set_visible(False)
+            return
         virt = shutil.which("virt-manager")
-        for v in vms:
+        for v in self.vms:
             nome = GLib.markup_escape_text(str(v.get("nome", "")))
             cartella = str(v.get("cartella", ""))
             corta = cartella.replace(os.path.expanduser("~"), "~")
@@ -1783,23 +1792,82 @@ class Finestra(Adw.ApplicationWindow):
                 row = Adw.ActionRow(title=nome, subtitle=GLib.markup_escape_text(
                     T("È in Virtual Machine Manager, pronta da avviare. Disco in {p}", p=corta)))
                 if virt:
-                    b = Gtk.Button(label=T("Apri Virtual Machine Manager"), valign=Gtk.Align.CENTER,
-                                   css_classes=["suggested-action"])
-                    b.connect("clicked", lambda *_: self.apri_virt())
+                    b = Gtk.Button(label=T("Apri"), valign=Gtk.Align.CENTER, css_classes=["suggested-action"],
+                                   tooltip_text=T("Apri in Virtual Machine Manager"))
+                    b.connect("clicked", lambda *_, u=v.get("uri", ""), n=str(v.get("nome", "")):
+                              self.apri_virt(u, n))
                     row.add_suffix(b)
             else:
+                perche = str(v.get("motivo") or "")
                 row = Adw.ActionRow(title=nome, subtitle=GLib.markup_escape_text(
-                    T("È nella cartella {p} (leggi LEGGIMI.txt)", p=corta)))
+                    (perche + "\n" if perche else "") + T("È nella cartella {p} (leggi LEGGIMI.txt)", p=corta)))
                 b = Gtk.Button(label=T("Apri la cartella"), valign=Gtk.Align.CENTER)
                 b.connect("clicked", lambda *_, c=cartella: self.apri_uri(Gio.File.new_for_path(c).get_uri()))
                 row.add_suffix(b)
             self.grp_vm.add(row)
+            self._righe_vm.append(row)
+        if any(v.get("esito") == "salvata" and v.get("codice") in self.RIPROVABILI for v in self.vms):
+            self.row_vm_aggiungi = Adw.ActionRow(
+                title=T("Aggiungi queste VM a Virtual Machine Manager"),
+                subtitle=T("Installo quello che manca (serve la password) e le registro."))
+            self.btn_vm_aggiungi = Gtk.Button(label=T("Aggiungi"), valign=Gtk.Align.CENTER,
+                                              css_classes=["suggested-action"])
+            self.btn_vm_aggiungi.connect("clicked", lambda *_: self.aggiungi_vm())
+            self.row_vm_aggiungi.add_suffix(self.btn_vm_aggiungi)
+            self.grp_vm.add(self.row_vm_aggiungi)
+            self._righe_vm.append(self.row_vm_aggiungi)
         self.grp_vm.set_visible(True)
 
-    def apri_virt(self):
+    def aggiungi_vm(self, installa=True):
+        """Installa i pacchetti delle VM (se mancano) e riprova a registrare quelle in cartella."""
+        if getattr(self, "_vm_lavoro", False):
+            return
+        self._vm_lavoro = True
+        riga = getattr(self, "row_vm_aggiungi", None)
+        if riga is not None:
+            self.btn_vm_aggiungi.set_sensitive(False)
+
+        def dici(t):
+            if riga is not None:
+                ui(riga.set_subtitle, t)
+
+        def lavora():
+            nuove = []
+            try:
+                if installa:
+                    manca = engine.pacchetti_vm()
+                    if manca:
+                        dici(T("Installazione in corso… può volerci un po'."))
+                        engine.installa_app(manca, [], dici)
+                for v in self.vms:
+                    if v.get("esito") == "salvata" and v.get("codice") in self.RIPROVABILI:
+                        prima = len(nuove)
+                        try:
+                            esito = engine.riprova_vm(str(v.get("cartella", "")), dici, nuove)
+                        except OSError as e:
+                            engine.registro(f"nuovo tentativo VM non riuscito: {type(e).__name__}")
+                            esito = "errore"
+                        if esito == "errore":
+                            del nuove[prima:]
+                            nuove.append(v)
+                    else:
+                        nuove.append(v)
+            finally:
+                def fine():
+                    self._vm_lavoro = False
+                    self.mostra_vm(nuove if len(nuove) >= len(self.vms) else self.vms)
+                ui(fine)
+        threading.Thread(target=lavora, daemon=True).start()
+
+    def apri_virt(self, uri="", nome=""):
         import subprocess
+        cmd = ["virt-manager"]
+        if uri in ("qemu:///system", "qemu:///session"):
+            cmd += ["--connect", uri]
+            if nome:
+                cmd += ["--show-domain-console", nome]
         try:
-            subprocess.Popen(["virt-manager"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError as e:
             self.avviso(str(e))
@@ -1820,6 +1888,10 @@ class Finestra(Adw.ApplicationWindow):
             def fine():
                 self._installo_app = False
                 self.mostra_banner()
+                # se tra le app c'era Virtual Machine Manager, le VM rimaste in cartella si possono registrare
+                if any(v.get("esito") == "salvata" and v.get("codice") in self.RIPROVABILI
+                       for v in getattr(self, "vms", [])):
+                    self.aggiungi_vm(installa=False)
             ui(fine)
         threading.Thread(target=lavora, daemon=True).start()
 

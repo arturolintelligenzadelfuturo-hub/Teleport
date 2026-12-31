@@ -1,4 +1,10 @@
-# Teleport Linux 1.4.2
+# Teleport Linux 1.4.3
+
+**IT** Le macchine virtuali copiate compaiono subito in Virtual Machine Manager, anche quelle dell'utente, con il pulsante «Apri» nella pagina finale. Se il tipo di macchina del vecchio PC non c'è, si usa quello generico; la rete «default» viene accesa. Se una VM non si può registrare, la pagina finale dice perché; se mancava Virtual Machine Manager, «Aggiungi» lo installa e registra le VM.
+**EN** Copied virtual machines show up in Virtual Machine Manager right away, user VMs too, with an "Open" button on the final page. Missing machine types fall back to the generic one and the "default" network is started. If a VM cannot be registered the final page says why; if Virtual Machine Manager was missing, "Add" installs it and registers the VMs.
+**FR** Les machines virtuelles copiées apparaissent tout de suite dans Virtual Machine Manager, y compris celles de l'utilisateur, avec un bouton « Ouvrir » sur la page finale. Un type de machine absent est remplacé par le type générique et le réseau « default » est démarré. Si une VM ne peut pas être enregistrée, la page finale explique pourquoi ; si Virtual Machine Manager manquait, « Ajouter » l'installe et enregistre les VM.
+
+## 1.4.2
 
 **IT** Il giocoliere dell'animazione ora è proprio il pinguino del logo ufficiale di Teleport Linux.
 **EN** The juggler in the transfer animation is now the penguin from the official Teleport Linux logo.
