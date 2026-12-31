@@ -25,6 +25,14 @@ Il PC vecchio non ha Teleport? Dal PC nuovo: «Il PC vecchio non ha Teleport?» 
 - **Se la rete cade, riprende da sola** da dove era arrivata, anche a metà di un file grande.
 - Se i due PC hanno **versioni diverse**, quello più vecchio si aggiorna da solo dal più nuovo.
 
+## Cavo di rete diretto (novità 1.3.0)
+
+Più veloce del Wi-Fi: collega i due PC con un normale cavo di rete (Cat5e o superiore, senza router) e attiva **«Cavo di rete diretto»** su tutti e due i PC. Teleport imposta da solo gli indirizzi e alla fine rimette la rete com'era. Il Wi-Fi resta acceso, quindi il PC nuovo non perde internet. L'impostazione è temporanea: sparisce anche se l'app si chiude male o il PC si riavvia, e i profili di rete esistenti non vengono toccati.
+
+## Lingue
+
+Italiano e francese partono da soli quando il sistema è in quella lingua; per tutte le altre lingue Teleport è in inglese.
+
 ## Sicurezza
 
 - Il codice non passa mai in rete: i due PC lo verificano con **SPAKE2**, legato al certificato **TLS 1.3** usa e getta del PC vecchio. Chi si mette in mezzo (man-in-the-middle) non passa.
@@ -65,6 +73,14 @@ Does the old PC not have Teleport? From the new PC: "Does the old PC not have Te
 - **If the network connection drops, the transfer automatically resumes** from where it stopped, even in the middle of a large file.
 - If the two PCs have **different versions**, the older one automatically updates itself using the newer version.
 
+## Direct network cable (new in 1.3.0)
+
+Faster than Wi-Fi: connect the two PCs with a regular network cable (Cat5e or better, no router) and turn on **“Direct network cable”** on both PCs. Teleport sets the addresses by itself and restores the network as it was at the end. Wi-Fi stays on, so the new PC keeps its internet connection. The setting is temporary: it disappears even if the app closes unexpectedly or the PC restarts, and existing network profiles are never changed.
+
+## Languages
+
+Italian and French start automatically when the system uses them; in any other language Teleport is in English.
+
 ## Security
 
 - The code is never transmitted over the network: both PCs verify it using **SPAKE2**, bound to the old PC's one-time **TLS 1.3** certificate. Man-in-the-middle attacks are prevented.
@@ -103,6 +119,14 @@ Teleport n'est pas installé sur l'ancien PC ? Depuis le nouveau PC : « L'ancie
 - **Le PC ne passe pas en mode veille** (ni l'écran, ni le Wi-Fi) tant que la copie n'est pas terminée.
 - **Si la connexion réseau est interrompue, le transfert reprend automatiquement** là où il s'était arrêté, même au milieu d'un fichier volumineux.
 - Si les deux PC utilisent des **versions différentes**, le plus ancien se met automatiquement à jour à partir du plus récent.
+
+## Câble réseau direct (nouveau dans la 1.3.0)
+
+Plus rapide que le Wi-Fi : reliez les deux PC avec un câble réseau ordinaire (Cat5e ou mieux, sans routeur) et activez **« Câble réseau direct »** sur les deux PC. Teleport règle les adresses tout seul et remet le réseau comme avant à la fin. Le Wi-Fi reste allumé, le nouveau PC garde donc Internet. Le réglage est temporaire : il disparaît même si l'appli se ferme mal ou si le PC redémarre, et les profils réseau existants ne sont jamais modifiés.
+
+## Langues
+
+L'italien et le français se lancent tout seuls quand le système est dans cette langue ; pour toutes les autres langues, Teleport est en anglais.
 
 ## Sécurité
 
