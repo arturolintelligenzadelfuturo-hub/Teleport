@@ -135,13 +135,15 @@ def Portale(**kw):  # noqa: N802 - si usa come un widget
 
 
 class PortaleAnimato(Gtk.DrawingArea):
-    """Animazione durante il Teleport: un pinguino fa il giocoliere con i file. Ne prende uno dal
-    PC vecchio, lo fa girare in aria con gli altri e lo lancia nel PC nuovo. Disegnata con cairo."""
+    """Animazione durante il Teleport: i file saltano dal PC vecchio nel portale ed escono nel PC
+    nuovo. Il portale e' il logo ufficiale: il vortice gira insieme ai file, il pinguino sta fermo."""
 
-    BLU, AZZURRO, NAVY = (0.118, 0.435, 0.878), (0.133, 0.827, 0.933), (0.043, 0.165, 0.333)
+    NAVY = (0.043, 0.165, 0.333)
+    GIRO = 2.1  # secondi: un giro del vortice per ogni giro dei file
+    _img = {}
 
     def __init__(self, **kw):
-        super().__init__(content_height=160, content_width=360, halign=Gtk.Align.CENTER,
+        super().__init__(content_height=150, content_width=360, halign=Gtk.Align.CENTER,
                          accessible_role=Gtk.AccessibleRole.IMG, **kw)
         self.t = 0.0
         self.set_draw_func(self.disegna)
@@ -154,8 +156,21 @@ class PortaleAnimato(Gtk.DrawingArea):
         return True
 
     @classmethod
+    def immagine(cls, nome):
+        """Pezzi del logo ritagliati (disegnati al doppio della grandezza, per gli schermi HiDPI)."""
+        if nome not in cls._img:
+            cls._img[nome] = None
+            f = risorsa(nome)
+            if f:
+                try:
+                    cls._img[nome] = cairo.ImageSurface.create_from_png(f)
+                except Exception:  # noqa: BLE001 - senza immagine si disegna il portale semplice
+                    cls._img[nome] = None
+        return cls._img[nome]
+
+    @classmethod
     def monitor(cls, cr, x, y):
-        cr.set_source_rgb(*cls.NAVY)
+        cr.set_source_rgb(*cls.NAVY)  # navy del logo
         cr.rectangle(x, y, 92, 64)
         cr.fill()
         cr.set_source_rgb(0.957, 0.965, 0.976)
@@ -167,111 +182,60 @@ class PortaleAnimato(Gtk.DrawingArea):
         cr.fill()
 
     @staticmethod
-    def file(cr, x, y, colore, s=1.0):
-        """Un foglio con l'angolo piegato, centrato in (x, y)."""
-        w, h, a = 15 * s, 19 * s, 5 * s
-        cr.move_to(x - w / 2, y - h / 2)
-        cr.line_to(x + w / 2 - a, y - h / 2)
-        cr.line_to(x + w / 2, y - h / 2 + a)
-        cr.line_to(x + w / 2, y + h / 2)
-        cr.line_to(x - w / 2, y + h / 2)
-        cr.close_path()
-        cr.set_source_rgb(*colore)
-        cr.fill_preserve()
-        cr.set_source_rgb(1, 1, 1)
-        cr.set_line_width(1.2 * s)
-        cr.stroke()
-        for i in range(3):  # righe di testo
-            cr.move_to(x - w / 2 + 3 * s, y - h / 2 + (7 + 4 * i) * s)
-            cr.line_to(x + w / 2 - 3 * s, y - h / 2 + (7 + 4 * i) * s)
-        cr.stroke()
-
-    _sprite = None
-
-    @classmethod
-    def sprite(cls):
-        """Il pinguino del logo ufficiale (ritagliato, pancia bianca), caricato una volta sola."""
-        if cls._sprite is None:
-            cls._sprite = False
-            f = risorsa("pinguino-logo.png")
-            if f:
-                try:
-                    cls._sprite = cairo.ImageSurface.create_from_png(f)
-                except Exception:
-                    cls._sprite = False
-        return cls._sprite
-
-    def pinguino(self, cr, cx, t, su_sx, su_dx):
-        """Il pinguino del logo, che dondola e alza le pinne per lanciare i file."""
-        import math
-        img = self.sprite()
-        rimbalzo = 1.5 * math.sin(t * 6.2)
-        alto = 96.0  # altezza del pinguino in pixel
-        base = 146 + rimbalzo  # dove poggia
-        if not img:  # senza il disegno del logo non si mostrano pinne sospese nel vuoto
-            return
-        if img:
-            s = alto / img.get_height()
-            cr.save()
-            cr.translate(cx, base)
-            cr.rotate(0.035 * math.sin(t * 3.1))  # dondola un po'
-            cr.scale(s, s)
-            cr.set_source_surface(img, -img.get_width() / 2, -img.get_height())
-            cr.get_source().set_filter(cairo.FILTER_GOOD)
-            cr.paint()
-            cr.restore()
-        # pinne, dello stesso blu scuro dei fianchi: si alzano a ogni lancio
-        for lato, su in ((-1, su_sx), (1, su_dx)):
-            cr.save()
-            cr.translate(cx + lato * 27, base - 58)
-            cr.rotate(-lato * (0.55 + 0.75 * su))
-            cr.move_to(-5.5, 0)
-            cr.curve_to(-7, 12, -4, 22, 0, 27)
-            cr.curve_to(4, 22, 7, 12, 5.5, 0)
-            cr.close_path()
-            cr.restore()
-            cr.set_source_rgb(*self.NAVY)
-            cr.fill()
+    def disegna_a_meta(cr, img, x, y):
+        """Disegna img (fatta al doppio) a meta' grandezza con l'angolo in alto a sinistra in (x, y)."""
+        cr.save()
+        cr.translate(x, y)
+        cr.scale(0.5, 0.5)
+        cr.set_source_surface(img, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_GOOD)
+        cr.paint()
+        cr.restore()
 
     def disegna(self, _a, cr, w, h):
         import math
-        cr.translate((w - 360) / 2, (h - 160) / 2)
-        self.monitor(cr, 0, 52)
-        self.monitor(cr, 268, 52)
-        cx, t = 180, self.t
-        colori = (self.BLU, self.AZZURRO, self.NAVY)
-        mano_sx, mano_dx = (cx - 47, 104), (cx + 47, 104)
-        giro = 1.5  # secondi per un giro di giocoleria
-        su_sx = su_dx = 0.0
-        volano = []
+        cr.translate((w - 360) / 2, (h - 150) / 2)
+        self.monitor(cr, 0, 36)
+        self.monitor(cr, 268, 36)
+        cx, cy, t = 180, 72, self.t
+        giro = 2 * math.pi * ((t / self.GIRO) % 1)
+        vortice = self.immagine("vortice-logo.png")
+        cr.save()
+        cr.translate(cx, cy)
+        cr.rotate(giro)  # in senso orario, come i file che passano sopra
+        if vortice:
+            lato = vortice.get_width() / 2
+            self.disegna_a_meta(cr, vortice, -lato / 2, -lato / 2)
+        else:
+            cr.set_line_width(7)
+            for i in range(6):
+                a0 = i * math.pi / 3
+                cr.set_source_rgb(*((0.118, 0.435, 0.878) if i % 2 else (0.133, 0.827, 0.933)))
+                cr.arc(0, 0, 48, a0, a0 + math.pi / 4)
+                cr.stroke()
+        cr.restore()
+        # il pinguino del logo, fermo al centro (stessa posizione che ha nel logo)
+        pinguino = self.immagine("pinguino-logo.png")
+        if pinguino:
+            self.disegna_a_meta(cr, pinguino, cx - 23.56, cy - 30.55)
+        # file che volano: arco dal vecchio al portale, poi dal portale al nuovo
+        colori = ((0.118, 0.435, 0.878), (0.133, 0.827, 0.933), self.NAVY)
         for k in range(3):
-            p = (t / giro + k / 3) % 1
-            if p < 0.7:  # in aria: dalla mano sinistra alla destra, sopra la testa
-                q = p / 0.7
-                x = mano_sx[0] + (mano_dx[0] - mano_sx[0]) * q
-                y = mano_sx[1] - 98 * math.sin(math.pi * q)
-                su_sx = max(su_sx, 1 - q / 0.15) if q < 0.15 else su_sx
-            else:  # passa in basso dalla destra alla sinistra
-                q = (p - 0.7) / 0.3
-                x = mano_dx[0] - (mano_dx[0] - mano_sx[0]) * q
-                y = mano_dx[1] + 6 * math.sin(math.pi * q)
-                su_dx = max(su_dx, 1 - q / 0.3) if q < 0.3 else su_dx
-            volano.append((x, y, colori[k], 0.0 if p >= 0.7 else math.sin(t * 7 + k)))
-        # un file arriva dal PC vecchio e uno parte verso il PC nuovo (il trasferimento avanza)
-        p = (t / 2.4) % 1
-        x_in = 70 + (mano_sx[0] - 70) * p
-        y_in = 80 - 40 * math.sin(math.pi * p) + (mano_sx[1] - 80) * p
-        x_out = mano_dx[0] + (290 - mano_dx[0]) * p
-        y_out = mano_dx[1] - 40 * math.sin(math.pi * p) + (80 - mano_dx[1]) * p
-        self.pinguino(cr, cx, t, su_sx, su_dx)
-        for x, y, c, giri in volano:
-            cr.save()
-            cr.translate(x, y)
-            cr.rotate(0.35 * giri)
-            self.file(cr, 0, 0, c)
-            cr.restore()
-        self.file(cr, x_in, y_in, self.AZZURRO, 0.85)
-        self.file(cr, x_out, y_out, self.BLU, 0.85)
+            p = (t / self.GIRO + k / 3) % 1
+            if p < 0.5:
+                q = p / 0.5
+                x0, x1, sc = 70, cx, 1 - 0.8 * q
+            else:
+                q = (p - 0.5) / 0.5
+                x0, x1, sc = cx, 290, 0.2 + 0.8 * q
+            x = x0 + (x1 - x0) * q
+            y = cy - 50 * math.sin(math.pi * q)
+            if 0.42 < p < 0.58:
+                continue  # dentro il portale
+            cr.set_source_rgb(*colori[k])
+            ww, hh = 14 * sc, 18 * sc
+            cr.rectangle(x - ww / 2, y - hh / 2, ww, hh)
+            cr.fill()
 
 
 class Velocita:

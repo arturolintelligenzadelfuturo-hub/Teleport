@@ -1,4 +1,10 @@
-# Teleport Linux 1.4.3
+# Teleport Linux 1.4.4
+
+**IT** Torna l'animazione con il portale tra i due PC: il vortice del logo gira insieme ai file che passano dal PC vecchio al nuovo, il pinguino al centro sta fermo.
+**EN** The portal animation between the two PCs is back: the logo's swirl turns with the files moving from the old PC to the new one, while the penguin in the middle stays still.
+**FR** L'animation du portail entre les deux PC revient : le tourbillon du logo tourne avec les fichiers qui passent de l'ancien PC au nouveau, le pingouin au centre reste immobile.
+
+## 1.4.3
 
 **IT** Le macchine virtuali copiate compaiono subito in Virtual Machine Manager, anche quelle dell'utente, con il pulsante «Apri» nella pagina finale. Se il tipo di macchina del vecchio PC non c'è, si usa quello generico; la rete «default» viene accesa. Se una VM non si può registrare, la pagina finale dice perché; se mancava Virtual Machine Manager, «Aggiungi» lo installa e registra le VM.
 **EN** Copied virtual machines show up in Virtual Machine Manager right away, user VMs too, with an "Open" button on the final page. Missing machine types fall back to the generic one and the "default" network is started. If a VM cannot be registered the final page says why; if Virtual Machine Manager was missing, "Add" installs it and registers the VMs.
