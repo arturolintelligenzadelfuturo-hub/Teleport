@@ -173,4 +173,5 @@ Prérequis : Python 3.11+, GTK 4, libadwaita, openssl, Avahi (pour la détection
 Codice: [GNU GPL 3.0 o successiva](LICENSE). Nome e logo di Teleport Linux, nome e mascotte Bucky: marchi di Arturo Project Studio, non coperti dalla licenza ([TRADEMARKS.md](TRADEMARKS.md)).
 
 <img src="docs/arturo-project.png" alt="Arturo Project Studio" width="64"><br>
-© 2026 Arturo Project Studio · [YouTube](https://www.youtube.com/@ArturoProjectStudio) · [Dona con PayPal](https://paypal.me/ArturoDelFuturo)
+© 2026 Arturo Project Studio · [YouTube](https://www.youtube.com/@ArturoProjectStudio) · [arturoprojectstudio.com](https://arturoprojectstudio.com)<br>
+☕ [Se vuoi, offrimi un caffè ristretto](https://www.paypal.com/paypalme/ArturoDelFuturo) · [If you like, buy me a ristretto](https://www.paypal.com/paypalme/ArturoDelFuturo) · [Si vous voulez, offrez-moi un café ristretto](https://www.paypal.com/paypalme/ArturoDelFuturo)
